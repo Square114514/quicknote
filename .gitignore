@@ -1,0 +1,71 @@
+# Dependencies
+node_modules/
+
+# Build
+dist/
+dist-ssr/
+coverage/
+.vite/
+*.tsbuildinfo
+
+# Environment
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.local
+
+# SQLite & User Data
+backend/*.db
+backend/*.db-shm
+backend/*.db-wal
+backend/*.db-journal
+backend/*.sqlite
+backend/*.sqlite3
+backend/uploads/
+
+# Android & Capacitor
+.gradle/
+**/android/build/
+**/android/app/build/
+**/android/local.properties
+.capacitor/
+
+*.apk
+*.aab
+*.jks
+*.keystore
+key.properties
+keystore.properties
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# IDE & Local Tools
+.idea/
+*.iml
+
+.aws/
+.codex/
+.github/modernize
+
+# System
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+
+# Logs & Temporary Files
+logs/
+*.log
+tmp/
+temp/
+*.tmp
+*.bak
+
+# Others
+docs
