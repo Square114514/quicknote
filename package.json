@@ -1,0 +1,19 @@
+{
+  "name": "quicknote2026",
+  "version": "1.0.0",
+  "private": true,
+  "description": "速记通 QuickNote",
+  "scripts": {
+    "dev": "pnpm -r --parallel run dev",
+    "dev:frontend": "pnpm --filter ./frontend run dev",
+    "dev:backend": "pnpm --filter ./backend run dev",
+    "build": "pnpm --filter ./frontend run build",
+    "preview": "pnpm --filter ./frontend run preview",
+    "lint": "pnpm --filter ./frontend run lint",
+    "test": "pnpm -r --if-present run test",
+    "test:frontend": "pnpm --filter ./frontend run test",
+    "test:backend": "pnpm --filter ./backend run test",
+    "android:sync": "pnpm --filter ./frontend exec cap sync android",
+    "android:open": "pnpm --filter ./frontend exec cap open android"
+  }
+}

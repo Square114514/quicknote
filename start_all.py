@@ -99,14 +99,14 @@ def find_bundled_node() -> Optional[Path]:
         for hint in NODE_DIR_NAMES:
             if name_lower.startswith(hint) or hint in name_lower:
                 # Windows 下 Node.js 通常直接放 node.exe 而非 bin/ 子目录
-                if (entry / "node.exe").exists() or (entry / "npm.cmd").exists():
+                if (entry / "node.exe").exists() or (entry / "pnpm.cmd").exists():
                     return entry
                 if (entry / "bin" / "node").exists():
                     return entry / "bin"
                 # 可能多了一层嵌套，如 nodejs/node-v18.x.x/
                 for sub in entry.iterdir():
                     if sub.is_dir():
-                        if (sub / "node.exe").exists() or (sub / "npm.cmd").exists():
+                        if (sub / "node.exe").exists() or (sub / "pnpm.cmd").exists():
                             return sub
                         if (sub / "bin" / "node").exists():
                             return sub / "bin"
@@ -225,18 +225,18 @@ def ensure_port_free(port: int, name: str) -> None:
     sys.exit(1)
 
 
-def run_npm_install(directory: Path, env: Dict[str, str], label: str) -> bool:
-    """在指定目录执行 npm install（仅当 node_modules 不存在时）。"""
+def run_pnpm_install(directory: Path, env: Dict[str, str], label: str) -> bool:
+    """在指定目录执行 pnpm install（仅当 node_modules 不存在时）。"""
     node_modules = directory / "node_modules"
     if node_modules.exists() and any(node_modules.iterdir()):
         print(f"✓ {label}依赖已安装 (node_modules 存在)")
         return True
 
-    print(f"正在安装{label}依赖 (npm install)...")
+    print(f"正在安装{label}依赖 (pnpm install)...")
     try:
-        npm_cmd = resolve_cmd(["npm", "install"], env)
+        pnpm_cmd = resolve_cmd(["pnpm", "install"], env)
         result = subprocess.run(
-            npm_cmd,
+            pnpm_cmd,
             cwd=str(directory),
             env=env,
             capture_output=True,
@@ -247,14 +247,14 @@ def run_npm_install(directory: Path, env: Dict[str, str], label: str) -> bool:
             print(f"✓ {label}依赖安装完成")
             return True
         else:
-            print(f"✗ npm install 失败:")
+            print(f"✗ pnpm install 失败:")
             print(result.stderr[:500] if result.stderr else result.stdout[:500])
             return False
     except subprocess.TimeoutExpired:
-        print("✗ npm install 超时 (5分钟)")
+        print("✗ pnpm install 超时 (5分钟)")
         return False
     except FileNotFoundError:
-        print("✗ 未找到 npm 命令")
+        print("✗ 未找到 pnpm 命令")
         return False
 
 
@@ -331,8 +331,8 @@ def check_prerequisites(env: Dict[str, str]) -> List[str]:
 
     if not check_command("node", env):
         errors.append("未找到 Node.js。请安装 Node.js 或将 nodejs 目录放在项目根目录。")
-    if not check_command("npm", env):
-        errors.append("未找到 npm。请安装 Node.js (含 npm) 或将 nodejs 目录放在项目根目录。")
+    if not check_command("pnpm", env):
+        errors.append("未找到 pnpm。请安装 Node.js (含 pnpm) 或将 nodejs 目录放在项目根目录。")
 
     # 检查 Node.js 版本
     if check_command("node", env):
@@ -363,13 +363,13 @@ def build_apk(env: Dict[str, str]) -> None:
         sync_api_ip(ip)
 
     # 1. 安装前端依赖
-    if not run_npm_install(FRONTEND_DIR, env, "前端"):
+    if not run_pnpm_install(FRONTEND_DIR, env, "前端"):
         sys.exit(1)
 
     # 2. 构建前端 (vite build)
-    print("\n正在构建前端 (npm run build)...")
+    print("\n正在构建前端 (pnpm run build)...")
     try:
-        build_cmd = resolve_cmd(["npm", "run", "build"], env)
+        build_cmd = resolve_cmd(["pnpm", "run", "build"], env)
         result = subprocess.run(
             build_cmd,
             cwd=str(FRONTEND_DIR),
@@ -476,7 +476,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--check", action="store_true", help="仅检查环境配置，不启动服务")
     parser.add_argument("--skip-frontend", action="store_true", help="仅启动后端，不启动前端开发服务器")
     parser.add_argument("--build-apk", action="store_true", help="构建前端并打包 APK（在自己电脑上用）")
-    parser.add_argument("--no-npm-install", action="store_true", help="跳过自动安装依赖")
+    parser.add_argument("--no-pnpm-install", action="store_true", help="跳过自动安装依赖")
     parser.add_argument("--no-ip-sync", action="store_true", help="跳过自动同步 IP 到 api.js")
     return parser.parse_args()
 
@@ -541,14 +541,14 @@ def main() -> None:
     print(f"✓ 端口可用")
 
     # ── 安装依赖 ──
-    if not args.no_npm_install:
+    if not args.no_pnpm_install:
         print()
-        if not run_npm_install(BACKEND_DIR, child_env, "后端"):
-            print("\n✗ 无法安装后端依赖，请手动运行: cd backend && npm install")
+        if not run_pnpm_install(BACKEND_DIR, child_env, "后端"):
+            print("\n✗ 无法安装后端依赖，请手动运行: cd backend && pnpm install")
             sys.exit(1)
         if not args.skip_frontend:
-            if not run_npm_install(FRONTEND_DIR, child_env, "前端"):
-                print("\n✗ 无法安装前端依赖，请手动运行: cd frontend && npm install")
+            if not run_pnpm_install(FRONTEND_DIR, child_env, "前端"):
+                print("\n✗ 无法安装前端依赖，请手动运行: cd frontend && pnpm install")
                 sys.exit(1)
 
     # ── 启动后端 ──
@@ -585,7 +585,7 @@ def main() -> None:
         print("正在启动前端开发服务器...")
         try:
             frontend_proc = start_process(
-                "frontend", ["npm", "run", "dev"], FRONTEND_DIR, env=child_env
+                "frontend", ["pnpm", "run", "dev"], FRONTEND_DIR, env=child_env
             )
         except FileNotFoundError as exc:
             print(f"\n✗ 启动前端失败: {exc}")
