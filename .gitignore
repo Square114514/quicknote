@@ -51,6 +51,7 @@ venv/
 .aws/
 .codex/
 .github/modernize
+.agents/skills
 
 # System
 .DS_Store

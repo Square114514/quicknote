@@ -1,4 +1,0 @@
-interface:
-  display_name: "速记通项目开发"
-  short_description: "阅读速记通源码，追踪跨端数据流，修复问题并验证前后端行为"
-  default_prompt: "使用 $quicknote-dev 阅读速记通，按用户影响排序列出有源码依据的改进项。"
