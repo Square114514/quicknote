@@ -71,6 +71,31 @@ test('Schedules routes should work as expected', async (t) => {
   cleanup(userId);
   cleanup(otherUserId);
 
+  await t.test('草案整批回滚，重复确认只写一次，撤销校验用户和版本', async () => {
+    const create = {action:'create',title:'晨会',start_time:'2027-01-01 08:00',confidence:0.9};
+    const send = (operations, key='schedule-key-001', user=userId, action='confirm') =>
+      request(baseUrl,'POST','/api/schedules/'+action,{timezone:'Asia/Shanghai',operations},
+        {...authHeader(user),'Idempotency-Key':key});
+    const rows = () => db.prepare('SELECT * FROM schedules WHERE user_id=?').all(userId);
+    assert.equal((await send([create,{...create,start_time:'2027-02-30 09:00'}])).code,409);
+    assert.equal(rows().length,0);
+    const pair = await Promise.all([send([create]),send([create])]);
+    assert.deepEqual(pair.map(x=>x.data.count),[1,1]);
+    assert.equal(rows().length,1);
+    const [row] = rows();
+    const del = {action:'delete',target_id:row.id,version:require('../services/commands').hash(row),confidence:1};
+    assert.equal((await send([del],'schedule-key-002')).code,409);
+    del.confirmDelete = true;
+    assert.equal((await send([del],'schedule-key-002',otherUserId)).code,409);
+    assert.equal((await send([del],'schedule-key-002')).code,200);
+    assert.equal(rows().length,0);
+    assert.equal((await send([],'schedule-key-002',userId,'undo')).code,200);
+    assert.deepEqual(rows(),[row]);
+    db.prepare("UPDATE schedules SET title='已变更' WHERE id=?").run(row.id);
+    assert.equal((await send([del],'schedule-key-003')).code,409);
+    assert.equal((await send([],'schedule-key-001',userId,'undo')).code,409);
+  });
+
   await t.test('should reject unauthenticated requests', async () => {
     const res = await fetch(`${baseUrl}/api/schedules`);
     assert.equal(res.status, 401);

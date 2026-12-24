@@ -4,6 +4,9 @@ const { authMiddleware } = require('../middleware/auth');
 
 const router = express.Router();
 router.use(authMiddleware);
+const commands = require('../services/commands');
+router.post('/confirm', commands.execute);
+router.post('/undo', commands.undo);
 
 function normalizeRepeat(type, weekday) {
     const allowed = new Set(['none', 'daily', 'weekly']);

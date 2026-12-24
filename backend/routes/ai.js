@@ -190,7 +190,7 @@ router.post('/extract-schedules', async (req, res) => {
 
 
         const existing = db.prepare(`
-            SELECT id, title, start_time, status, repeat_type
+            SELECT *
             FROM schedules
             WHERE user_id = ?
               AND status = 'pending'
@@ -223,7 +223,12 @@ router.post('/extract-schedules', async (req, res) => {
             });
         }
 
-        res.json({code:200,data:{suggestions:ops}});
+        const suggestions = ops.slice(0,50).map(op => {
+            const row = existing.find(item => item.id === op?.target_id);
+            return { ...op, version: row ? require('../services/commands').hash(row) : null,
+                before: row ? { title:row.title, start_time:row.start_time, end_time:row.end_time, remind_at:row.remind_at } : null };
+        });
+        res.json({code:200,data:{suggestions}});
     } catch {
         res.json({code:500,message:'提取失败'});
     }

@@ -91,9 +91,7 @@ async function extractScheduleFromTranscript(transcript, userId) {
 
 // 从语音转录中抽取一组「日程操作」：create / update / delete / complete
 async function processScheduleCommands(transcript, existingSchedules, userId) {
-    const now = new Date();
-    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const [todayStr,timeStr] = new Date(Date.now()+8*3600000).toISOString().slice(0,16).split('T');
 
     const list = Array.isArray(existingSchedules) ? existingSchedules : [];
     const scheduleListStr = list.length === 0
@@ -116,7 +114,7 @@ async function processScheduleCommands(transcript, existingSchedules, userId) {
         `规则：\n` +
         `1) 同一段语音可能包含多个操作（新建一个 + 修改一个 + 删除一个），请全部抽取，不要合并。\n` +
         `2) update / delete / complete 必须能在上面列表中精确匹配到一条 target_id；若用户描述模糊、找不到对应 ID，请把该操作的 confidence 设为 0.2 以下，或干脆不输出。\n` +
-        `3) 用户说“取消/不做了/删掉/去掉”等，使用 action="delete"。\n` +
+        `3) 遇到“先别取消”“不要删除”等否定句不得执行对应操作。用户说“取消/不做了/删掉/去掉”等，使用 action="delete"。\n` +
         `4) 用户说“做完了/完成了/已完成”等，使用 action="complete"。\n` +
         `5) 用户说“改成/挪到/调到/推迟到/提前到”等，使用 action="update"。\n` +
         `6) 用户描述新事件（含具体可推断时间），使用 action="create"。\n` +
