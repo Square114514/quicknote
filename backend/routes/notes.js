@@ -208,7 +208,7 @@ router.put('/trash/:id/restore', (req, res) => {
     try {
         const note = db.prepare('SELECT * FROM notes WHERE id = ? AND user_id = ? AND deleted_at IS NOT NULL').get(req.params.id, req.user.id);
         if (!note) return res.json({ code: 404, message: '回收站中找不到该笔记' });
-        db.prepare('UPDATE notes SET deleted_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(req.params.id);
+        db.prepare('UPDATE notes SET revision=revision+1, deleted_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(req.params.id);
         const restored = db.prepare('SELECT * FROM notes WHERE id = ?').get(req.params.id);
         res.json({ code: 200, message: '恢复成功', data: restored });
     } catch (e) {
@@ -298,6 +298,8 @@ router.post('/:id/versions', (req, res) => {
     try {
         const note = db.prepare('SELECT * FROM notes WHERE id = ? AND user_id = ? AND deleted_at IS NULL').get(req.params.id, req.user.id);
         if (!note) return res.json({ code: 404, message: '笔记不存在' });
+        if (req.body?.revision !== undefined && req.body.revision !== note.revision)
+            return res.status(409).json({ code: 409, message: '版本已变化', data: note });
         const triggerType = String(req.body?.trigger_type || 'manual').slice(0, 40);
         const version = createNoteVersion(note, triggerType, { force: triggerType === 'manual' });
         res.json({ code: 200, message: '版本已保存', data: version });
@@ -462,24 +464,31 @@ router.get('/:id/export', async (req, res) => {
 router.put('/:id', (req, res) => {
     try {
         const { title, content, category, tags, summary, is_pinned } = req.body;
-        const note = db.prepare('SELECT * FROM notes WHERE id = ? AND user_id = ? AND deleted_at IS NULL').get(req.params.id, req.user.id);
-        if (!note) return res.json({ code: 404, message: '笔记不存在' });
-        const pinnedVal = is_pinned !== undefined ? (is_pinned ? 1 : 0) : (note.is_pinned ? 1 : 0);
-        db.prepare(
-            'UPDATE notes SET title=?, content=?, category=?, tags=?, summary=?, is_pinned=?, updated_at=CURRENT_TIMESTAMP WHERE id=?'
-        ).run(
-            title ?? note.title,
-            content ?? note.content,
-            category ?? note.category,
-            tags ?? note.tags,
-            summary ?? note.summary,
-            pinnedVal,
-            req.params.id
-        );
-        const updated = db.prepare('SELECT * FROM notes WHERE id = ?').get(req.params.id);
-        if (shouldAutoSnapshot(note, updated, getLatestVersion(req.params.id, req.user.id))) {
-            createNoteVersion(updated, 'auto_update');
-        }
+        const updated = db.transaction(() => {
+            const note = db.prepare('SELECT * FROM notes WHERE id = ? AND user_id = ? AND deleted_at IS NULL').get(req.params.id, req.user.id);
+            if (!note) return null;
+            if (req.body.revision !== undefined && req.body.revision !== note.revision)
+                return { conflict: note };
+            const pinnedVal = is_pinned !== undefined ? (is_pinned ? 1 : 0) : (note.is_pinned ? 1 : 0);
+            db.prepare(
+                'UPDATE notes SET revision=revision+1, title=?, content=?, category=?, tags=?, summary=?, is_pinned=?, updated_at=CURRENT_TIMESTAMP WHERE id=?'
+            ).run(
+                title ?? note.title,
+                content ?? note.content,
+                category ?? note.category,
+                tags ?? note.tags,
+                summary ?? note.summary,
+                pinnedVal,
+                req.params.id
+            );
+            const updated = db.prepare('SELECT * FROM notes WHERE id = ?').get(req.params.id);
+            if (req.body.snapshot === true || shouldAutoSnapshot(note, updated, getLatestVersion(req.params.id, req.user.id))) {
+                createNoteVersion(updated, 'auto_update');
+            }
+            return updated;
+        }).immediate();
+        if (!updated) return res.json({ code: 404, message: '笔记不存在' });
+        if (updated.conflict) return res.status(409).json({ code: 409, message: '版本已变化', data: updated.conflict });
         res.json({ code: 200, message: '更新成功', data: updated });
     } catch (e) {
         res.json({ code: 500, message: e.message });
@@ -494,7 +503,7 @@ router.delete('/:id', (req, res) => {
         createNoteVersion(note, 'before_delete', { force: true });
         db.prepare('INSERT INTO deleted_notes_log (user_id, category) VALUES (?, ?)').run(req.user.id, note.category || '');
         // 软删除：标记 deleted_at，保留数据30天
-        db.prepare('UPDATE notes SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?').run(req.params.id);
+        db.prepare('UPDATE notes SET revision=revision+1, deleted_at = CURRENT_TIMESTAMP WHERE id = ?').run(req.params.id);
         res.json({ code: 200, message: '已移至回收站，30天内可恢复' });
     } catch (e) {
         res.json({ code: 500, message: e.message });

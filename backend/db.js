@@ -237,6 +237,9 @@ if (!hasNoteId || !hasNoteFk || !hasRepeatType || !hasRepeatWeekday) {
 
 // 兼容旧数据库：为 notes 表添加 deleted_at 字段（回收站功能）
 const notesCols = db.prepare(`PRAGMA table_info('notes')`).all();
+if (!notesCols.some(c => c.name === 'revision')) {
+  db.exec('ALTER TABLE notes ADD COLUMN revision INTEGER NOT NULL DEFAULT 0');
+}
 const hasDeletedAt = notesCols.some((c) => c.name === 'deleted_at');
 if (!hasDeletedAt) {
   db.exec(`ALTER TABLE notes ADD COLUMN deleted_at DATETIME DEFAULT NULL;`);

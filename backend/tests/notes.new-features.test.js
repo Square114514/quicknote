@@ -91,6 +91,17 @@ test('Notes new features', async (t) => {
   cleanup(userId);
   cleanup(otherUserId);
 
+  await t.test('跨标签页旧版本写入及快照均被拒绝', async () => {
+    const path = '/api/notes/' + insertNote(userId);
+    const send = (revision, content) => request(baseUrl, 'PUT', path, {revision, content, snapshot:true}, authHeader(userId));
+    assert.equal((await send(0, '最新')).data.revision, 1);
+    const stale = await send(0, '过期');
+    assert.equal(stale.code, 409);
+    assert.equal(stale.data.content, '最新');
+    assert.equal((await request(baseUrl,'POST',path+'/versions',{revision:0},authHeader(userId))).code,409);
+    assert.equal((await request(baseUrl,'GET',path+'/versions',null,authHeader(userId))).data.length,1);
+  });
+
   // ==================== 黑盒测试 ====================
 
   await t.test('[黑盒] 未登录应返回 401', async () => {
