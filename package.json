@@ -17,7 +17,8 @@
     "android:open": "pnpm --filter ./frontend exec cap open android",
     "check": "pnpm typecheck && pnpm lint && pnpm test:frontend && pnpm test:backend && pnpm build",
     "android:build": "pnpm build && pnpm android:sync && cd frontend/android && bash gradlew assembleDebug",
-    "typecheck": "pnpm --filter ./frontend exec tsc --noEmit"
+    "typecheck": "pnpm --filter ./frontend exec tsc --noEmit",
+    "demo": "pnpm build && cd frontend && node scripts/demo.mjs"
   },
   "packageManager": "pnpm@12.3.4"
 }
