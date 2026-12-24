@@ -70,3 +70,5 @@ temp/
 
 # Others
 docs
+frontend/test-results/
+frontend/playwright-report/

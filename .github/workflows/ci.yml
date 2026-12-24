@@ -13,6 +13,8 @@ jobs:
       - uses: pnpm/action-setup@v4
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
+      - run: pnpm --filter ./frontend exec playwright install --with-deps chromium --only-shell
+      - run: pnpm --filter ./frontend run e2e
       - uses: actions/setup-java@v4
         if: github.event_name == 'workflow_dispatch'
         with:
