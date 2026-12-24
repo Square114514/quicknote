@@ -1,12 +1,5 @@
-export interface Note {
-  id: number
-  title: string
-  content: string
-  category: string
-  summary: string
-  is_pinned: number
-  revision: number
-}
+import type { Note } from './contracts'
+export type { Note } from './contracts'
 
 export function saveQueue(initial: Note, send: (value: Note) => Promise<Note>,
   persist: (draft: Note | null) => void, report: (status: string, value: Note) => void) {

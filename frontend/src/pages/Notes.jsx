@@ -1,3 +1,5 @@
+import { useBriefNotes } from '../notes/queries'
+import { backupSchema } from '../notes/contracts'
 import {useState, useEffect, useRef} from 'react'
 import { useNavigate } from 'react-router-dom'
 import api from '../api'
@@ -55,7 +57,9 @@ function BackupMenu() {
 
     try {
       setRestoring(true)
-      const backupData = JSON.parse(await file.text())
+      const parsed = backupSchema.safeParse(JSON.parse(await file.text()))
+      if (!parsed.success) throw Error('不支持的备份格式或版本')
+      const backupData = parsed.data
       const url = '/notes/backup/restore'
       const preview = await api.post(url, { backupData, preview: true })
       if (!preview.data.count) return alert(preview.message)
@@ -168,11 +172,9 @@ function SortDropdown({ value, onChange }) {
 }
 
 export default function Notes() {
-    const [notes, setNotes] = useState([])
+    const [keyword,setKeyword] = useState('')
     const [page, setPage] = useState(0)
-    const [more, setMore] = useState(false)
-    const [pending, setPending] = useState(true)
-    const [failure, setFailure] = useState('')
+    const [pinError, setFailure] = useState('')
     const [typing, setTyping] = useState(false)
     const [search, setSearch] = useState('')
     const [category, setCategory] = useState('全部')
@@ -189,41 +191,23 @@ export default function Notes() {
     const categories = ['全部', '未分类', '工作', '学习', '生活', '灵感', '待办']
     const editableCategories = ['未分类', '工作', '学习', '生活', '灵感', '待办']
 
-    const [revision, setRevision] = useState(0)
-    useEffect(() => {
-        const refresh = () => setRevision(n => n+1)
-        window.addEventListener('notes-changed', refresh)
-        return () => window.removeEventListener('notes-changed', refresh)
-    }, [])
     useEffect(() => { localStorage.setItem('notes_sort', sortBy) }, [sortBy])
     useEffect(() => {
-        const controller = new AbortController()
         if (typing) return
-        const params = { sort: sortBy, view:'brief', limit:30, offset:page*30 }
-        if (category !== '全部') params.category = category
-        if (search) params.search = search
-        const timer = setTimeout(async () => {
-            setPending(true)
-            setFailure('')
-            try {
-                const res = await api.get('/notes', { params, signal:controller.signal })
-                if (controller.signal.aborted) return
-                setNotes(res.data)
-                setMore(res.hasMore)
-            } catch (error) {
-                if (!controller.signal.aborted) setFailure(error.message)
-            } finally {
-                if (!controller.signal.aborted) setPending(false)
-            }
-        }, search ? 250 : 0)
-        return () => { clearTimeout(timer); controller.abort() }
-    }, [category, search, sortBy, revision, typing, page])
+        const timer = setTimeout(()=>setKeyword(search),search ? 250 : 0)
+        return () => clearTimeout(timer)
+    },[search,typing])
+    const {data,isPending:pending,error,refetch} = useBriefNotes(
+        {sort:sortBy,category,search:keyword,limit:30,offset:page*30}, !typing && search===keyword)
+    const notes = data?.data ?? []
+    const more = data?.hasMore
+    const failure = pinError || error?.message
 
     async function togglePin(e, note) {
         e.stopPropagation()
         try {
             const res = await api.put(`/notes/${note.id}`, { is_pinned: !note.is_pinned, revision:note.revision })
-            if (res.code === 200) setRevision(n => n + 1)
+            if (res.code === 200) refetch()
         } catch (error) { setFailure(error.message) }
     }
 
@@ -306,7 +290,7 @@ export default function Notes() {
                 ))}
             </div>
 
-            {failure ? <div role="alert">{failure}<button onClick={()=>setRevision(n=>n+1)}>重试</button></div> :
+            {failure ? <div role="alert">{failure}<button onClick={()=>{setFailure('');refetch()}}>重试</button></div> :
              pending ? <p role="status">正在加载…</p> : notes.length === 0 ? (
                 <div className="empty-state">
                     <div className="empty-state-icon">📝</div>

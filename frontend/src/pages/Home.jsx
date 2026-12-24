@@ -1,3 +1,4 @@
+import { useBriefNotes } from '../notes/queries'
 import { frameBuffer } from '../voice/frames'
 import Review from '../schedules/Review'
 import { useState, useEffect, useEffectEvent, useRef } from 'react'
@@ -23,7 +24,8 @@ export default function Home() {
         sessionStorage.setItem(draftKey,text)
     }
     const [liveText, setLiveText] = useState('')
-    const [recentNotes, setRecentNotes] = useState([])
+    const {data,refetch:loadRecent,error:recentError} = useBriefNotes({limit:3})
+    const recentNotes = data?.data ?? []
     const [autoSchedulesInfo, setAutoSchedulesInfo] = useState(null)
     const navigate = useNavigate()
     const user = getUser()
@@ -45,7 +47,7 @@ export default function Home() {
     const reminderTimer = useRef(null)
     const notifReadyRef = useRef(false)
 
-    useEffect(() => { loadRecent() }, [])
+
 
     const releaseCapture = useEffectEvent(() => {
         clearTimeout(quickTimer.current)
@@ -69,13 +71,6 @@ export default function Home() {
         reminderTimer.current = setInterval(pollReminders, 5 * 60 * 1000)
         return () => { if (reminderTimer.current) clearInterval(reminderTimer.current) }
     }, [])
-
-    async function loadRecent() {
-        try {
-            const res = await api.get('/notes', {params:{view:'brief',limit:3}})
-            if (res.code === 200) setRecentNotes(res.data.slice(0, 3))
-        } catch { /* 保留当前状态 */ }
-    }
 
     async function initLocalNotifications() {
         if (!isNative) return
@@ -623,6 +618,7 @@ export default function Home() {
                 </div>
             )}
 
+            {recentError && <button className="btn btn-outline" onClick={()=>loadRecent()}>最近笔记加载失败，重试</button>}
             {recentNotes.length > 0 && (
                 <div className="home-recent">
                     <h3 className="home-recent-title">最近笔记</h3>

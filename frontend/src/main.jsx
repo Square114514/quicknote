@@ -1,3 +1,5 @@
+import { QueryClientProvider } from '@tanstack/react-query'
+import { client } from './query'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { initTheme } from './theme'
@@ -12,6 +14,6 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator && !window.Capacitor?.i
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
-    <App />
+    <QueryClientProvider client={client}><App /></QueryClientProvider>
   </StrictMode>,
 )

@@ -1,23 +1,10 @@
+import { normalize } from './proposals'
 import { useState } from 'react'
 import api, { canUse } from '../api'
 
 const labels = { create:'新增', update:'修改', delete:'删除', complete:'完成' }
 const fields = { start_time:'开始', end_time:'结束', remind_at:'提醒' }
 const newKey = () => Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')
-
-function normalize(op) {
-  if (!op || !Object.hasOwn(labels,op.action) || !Number.isFinite(op.confidence) ||
-    op.confidence < 0.5 || op.confidence > 1 || (op.action !== 'create' && !op.before)) return null
-  const row = { action:op.action, target_id:op.target_id, confidence:op.confidence,
-    before:op.before, version:op.version, title:op.title ?? op.before?.title ?? '' }
-  if (typeof row.title !== 'string') return null
-  for (const field of Object.keys(fields)) {
-    const time = op[field] ?? op.before?.[field] ?? ''
-    if (typeof time !== 'string') return null
-    row[field] = time.slice(0,16).replace('T',' ')
-  }
-  return row
-}
 
 export default function Review({ content, note, flush }) {
   const [draft, setDraft] = useState(null)
@@ -32,8 +19,8 @@ export default function Review({ content, note, flush }) {
       if (flush && (!saved || saved.content !== content)) throw Error('请先保存当前笔记')
       const res = await api.post('/ai/extract-schedules', { transcript:content })
       const raw = res.data?.suggestions
-      if (!Array.isArray(raw)) throw Error('无法解析模型结果，请重试')
-      const rows = raw.map(normalize).filter(Boolean)
+      if (res.data?.raw || !Array.isArray(raw)) throw Error('无法解析模型结果，请重试')
+      const rows = raw.map(op=>normalize(op,content)).filter(Boolean)
       if (raw.length !== rows.length) setMessage('已过滤不可靠或目标不明确的建议')
       else if (!rows.length) setMessage('未识别到日程操作')
       if (rows.length) setDraft({ rows, content, note:saved, key:newKey() })
@@ -46,7 +33,7 @@ export default function Review({ content, note, flush }) {
   }
   async function submit() {
     const deletes = draft.rows.filter(row => row.action === 'delete')
-    if (!draft.done && deletes.length && !window.confirm('确认删除：' + deletes.map(r => r.title).join('、') + '？')) return
+    if (!draft.done && deletes.length && !window.confirm('确认删除：' + deletes.map(r => r.before.title).join('、') + '？')) return
     setBusy(true)
     try {
       const body = draft.done ? {} : { timezone:'Asia/Shanghai', note_id:draft.note?.id,

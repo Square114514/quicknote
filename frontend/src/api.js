@@ -1,3 +1,4 @@
+import { client } from './query'
 import axios from 'axios';
 
 const DEFAULT_SERVER = 'http://localhost:3001';
@@ -59,8 +60,7 @@ api.interceptors.response.use(
     },
     err => {
         if (err.response?.status === 401) {
-            localStorage.removeItem('token');
-            localStorage.removeItem('user');
+            clearAuth();
             window.location.hash = '#/login';
         }
         err.message = err.response?.data?.message || err.message;
@@ -73,6 +73,7 @@ export default api;
 export { getServerUrl, setServerUrl };
 
 export function setAuth(token, user) {
+    if (getUser()?.id !== user.id) client.clear();
     localStorage.setItem('token', token);
     localStorage.setItem('user', JSON.stringify(user));
 }
@@ -86,6 +87,7 @@ export function getUser() {
 }
 
 export function clearAuth() {
+    client.clear();
     localStorage.removeItem('token');
     localStorage.removeItem('user');
 }

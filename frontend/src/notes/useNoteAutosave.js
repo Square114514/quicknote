@@ -1,3 +1,5 @@
+import { client } from '../query'
+import { fetchNote, detailKey, parseNote } from './queries'
 import { useEffect, useReducer, useRef } from 'react'
 import api, { getServerUrl, getUser } from '../api'
 import { saveQueue } from './queue'
@@ -10,6 +12,7 @@ export function useNoteAutosave(id) {
     const controller = new AbortController()
     const user = getUser()?.id
     const origin = getServerUrl()
+    const queryKey = detailKey(origin,user,id)
     const tab = sessionStorage.getItem('draft-tab') || Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')
     sessionStorage.setItem('draft-tab', tab)
     const key = JSON.stringify([origin, user, id, tab])
@@ -20,9 +23,7 @@ export function useNoteAutosave(id) {
       if (controller.signal.aborted) return
       let note
       try {
-        const res = await api.get('/notes/' + id, { signal: controller.signal })
-        if (res.code !== 200) throw Error(res.message)
-        note = res.data
+        note = await fetchNote(queryKey,id)
       } catch (error) {
         if (controller.signal.aborted) return
         if (!local || error.response) return update({ status: 'failed', message: error.message })
@@ -34,8 +35,12 @@ export function useNoteAutosave(id) {
         const { title, content, category, summary, is_pinned, revision } = row
         const res = await api.put('/notes/' + id, { title, content, category, summary, is_pinned, revision, snapshot: true })
         if (res.code !== 200 || !Number.isInteger(res.data?.revision)) throw Error('保存失败')
-        window.dispatchEvent(new Event('notes-changed'))
-        return res.data
+        const saved = parseNote(res.data,id)
+        if (getUser()?.id === user && getServerUrl() === origin) {
+          client.setQueryData(queryKey,saved)
+          client.invalidateQueries({queryKey:['notes',origin,user,'list']})
+        }
+        return saved
       }
       const report = (status, note) => {
         if (!controller.signal.aborted) update({ status, note })
