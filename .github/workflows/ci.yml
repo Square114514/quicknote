@@ -1,5 +1,13 @@
 name: QuickNote
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      draft_tag:
+        description: 可选的预发布草稿标签（例如 v1.1.0），留空只生成调试包
+        required: false
+        type: string
 permissions:
   contents: read
 jobs:
@@ -28,3 +36,24 @@ jobs:
           name: quicknote-debug
           path: frontend/android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+  release-draft:
+    needs: check
+    if: github.event_name == 'workflow_dispatch' && inputs.draft_tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: quicknote-debug
+          path: apk
+      - name: 创建未发布的测试版草稿
+        env:
+          TAG: ${{ inputs.draft_tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          gh release create "$TAG" apk/*.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --draft --prerelease --title "QuickNote $TAG 测试版" \
+            --notes "仅用于内部验收的调试签名 APK。正式发布前需独立签名和真机测试。"
