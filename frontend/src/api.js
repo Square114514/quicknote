@@ -50,7 +50,13 @@ api.interceptors.request.use(config => {
 });
 
 api.interceptors.response.use(
-    res => res.data,
+    res => {
+        const body = res.data
+        if (typeof body?.code === 'number' && body.code >= 400) {
+            throw Object.assign(Error(body.message || '请求失败'), { response: res })
+        }
+        return body
+    },
     err => {
         if (err.response?.status === 401) {
             localStorage.removeItem('token');

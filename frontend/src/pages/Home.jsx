@@ -1,3 +1,4 @@
+import Review from '../schedules/Review'
 import { useState, useEffect, useEffectEvent, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import api, { getUser, canUse } from '../api'
@@ -499,7 +500,7 @@ export default function Home() {
             const title = content.substring(0, 20) + (content.length > 20 ? '...' : '')
             const res = await api.post('/notes', { title, content, is_voice: true })
             if (res.code === 200) {
-                setAutoSchedulesInfo({ content })
+                setAutoSchedulesInfo(res.data)
                 loadRecent()
                 checkReminders()
             } else if (res.message) {
@@ -582,22 +583,8 @@ export default function Home() {
                     border: '1px solid rgba(16, 185, 129, 0.25)', textAlign: 'left',
                     boxShadow: '0 4px 16px rgba(16, 185, 129, 0.08)'
                 }}>
-                    {autoSchedulesInfo.suggestions?.map((item,i) =>
-                        <p key={i}>{String(item?.title || item?.action || '')} {String(item?.start_time || '')}</p>)}
-                    {autoSchedulesInfo.message && <p>{autoSchedulesInfo.message}</p>}
-                    {canUse('ai') && <button className="btn btn-sm btn-outline" disabled={autoSchedulesInfo.busy}
-                        onClick={async () => {
-                            const content = autoSchedulesInfo.content
-                            setAutoSchedulesInfo({content,busy:true})
-                            try {
-                                const res = await api.post('/ai/extract-schedules',{transcript:content})
-                                const suggestions = res.data?.suggestions || []
-                                setAutoSchedulesInfo(prev => prev?.content === content ? {content,suggestions,
-                                    message:suggestions.length ? '以下为建议，尚未写入' : '未识别到日程'} : prev)
-                            } catch (error) {
-                                setAutoSchedulesInfo(prev => prev?.content === content ? {content,message:error.message} : prev)
-                            }
-                        }}>提取日程建议</button>}
+                    <Review content={autoSchedulesInfo.content} note={autoSchedulesInfo}/>
+                    <button className="btn btn-outline" onClick={()=>navigate('/notes/'+autoSchedulesInfo.id)}>打开原笔记</button>
                     <button className="btn btn-sm btn-outline" onClick={() => navigate('/schedule')}>手动管理日程</button>
                 </div>
             )}

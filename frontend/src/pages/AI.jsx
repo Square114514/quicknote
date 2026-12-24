@@ -1,3 +1,4 @@
+import Review from '../schedules/Review'
 import { useState, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import api, { canUse } from '../api'
@@ -230,6 +231,7 @@ export default function AI() {
                     }} />
             </div>
 
+            <Review content={input}/>
             {/* 功能选择 2x3 网格 */}
             <div style={{ marginBottom: 16 }}>
                 <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 10, textAlign: 'left' }}>

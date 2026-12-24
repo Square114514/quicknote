@@ -354,6 +354,7 @@ export default function Schedule() {
                         <span style={{ color: 'var(--text-secondary)' }}>{getRepeatLabel(s)}</span>
                     </div>
                 </div>
+                {s.note_id && <a href={'#/notes/'+s.note_id}>原笔记</a>}
                 {s.source === 'ai_extract' && <span className="schedule-source-badge">AI</span>}
                 <button
                     type="button"

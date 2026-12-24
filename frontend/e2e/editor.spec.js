@@ -41,3 +41,31 @@ test('登录、快速返回、断网恢复和冲突选择', async ({ page, reque
   await expect(editor).toHaveValue('未同步草稿')
   expect(page.url().endsWith(path)).toBe(false)
 })
+
+test('模拟提取，取消不写入，确认可追溯并可撤销', async ({page, request}) => {
+  const response = await request.post('/api/auth/register', { data: { username:crypto.randomUUID(),password:crypto.randomUUID() } })
+  const {data} = await response.json()
+  const headers = { Authorization:'Bearer ' + data.token }
+  const created = await request.post('/api/notes',{headers,data:{title:'会议',content:'明早八点组会'}})
+  const id = (await created.json()).data.id
+  await page.addInitScript(session => {
+    localStorage.setItem('token',session.token)
+    localStorage.setItem('user',JSON.stringify({...session.user,ai_enabled:1}))
+  },data)
+  await page.route('**/api/ai/extract-schedules', route => route.fulfill({json:{code:200,data:{suggestions:[
+    { action:'create',title:'组会',start_time:'2027-01-01 08:00',confidence:0.95 },
+  ]}}}))
+  const list = async () => (await (await request.get('/api/schedules',{headers})).json()).data
+  await page.goto('/#/notes/'+id)
+  await page.getByText('提取日程建议').click()
+  await page.locator('.schedule-review').getByText('取消').click()
+  expect(await list()).toEqual([])
+  await page.getByText('提取日程建议').click()
+  await page.getByLabel('日程标题').fill('每周组会')
+  await page.getByText('确认执行').click()
+  await expect(page.getByText('已执行 1 项')).toBeVisible()
+  expect(await list()).toMatchObject([{note_id:id,title:'每周组会'}])
+  await page.getByText('撤销本次执行').click()
+  await expect(page.getByText('已撤销 1 项')).toBeVisible()
+  expect(await list()).toEqual([])
+})

@@ -1,3 +1,4 @@
+import Review from '../schedules/Review'
 import { useState, useEffect, useCallback } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import api, { getToken, canUse } from "../api";
@@ -499,6 +500,7 @@ function Editor({ id }) {
         >
           <span style={{ fontSize: 16 }}>🤖</span> AI 智能功能 {!canUse('ai') && '（未授权）'}
         </div>
+        <Review content={content} note={note} flush={flush}/>
         <div
           style={{
             display: "grid",
