@@ -135,6 +135,9 @@ router.put('/:id', (req, res) => {
         const { title, description, start_time, end_time, remind_at, status, repeat_type, repeat_weekday } = req.body;
         const nextRepeatType = repeat_type ?? s.repeat_type ?? 'none';
         const nextRepeatWeekday = repeat_weekday ?? s.repeat_weekday ?? null;
+        if (req.body.expected_time !== undefined &&
+            (s.status !== 'pending' || req.body.expected_time !== (s.remind_at ?? s.start_time)))
+            return res.status(409).json({code:409,message:'提醒已更新'});
         const repeat = normalizeRepeat(nextRepeatType, nextRepeatWeekday);
         if (repeat.error) return res.json({ code: 400, message: repeat.error });
         db.prepare(

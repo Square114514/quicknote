@@ -1,3 +1,4 @@
+import { useReminders } from '../schedules/useReminders'
 import { useBriefNotes } from '../notes/queries'
 import { frameBuffer } from '../voice/frames'
 import Review from '../schedules/Review'
@@ -44,8 +45,7 @@ export default function Home() {
     const frameStatusRef = useRef(0)  // 0=first, 1=middle, 2=last
     const sendTimerRef = useRef(null)
     const audioQueueRef = useRef(null)
-    const reminderTimer = useRef(null)
-    const notifReadyRef = useRef(false)
+    const checkReminders = useReminders()
 
 
 
@@ -64,148 +64,6 @@ export default function Home() {
     })
     useEffect(() => () => releaseCapture(), [])
 
-    const pollReminders = useEffectEvent(() => checkReminders())
-    useEffect(() => {
-        pollReminders()
-        initLocalNotifications()
-        reminderTimer.current = setInterval(pollReminders, 5 * 60 * 1000)
-        return () => { if (reminderTimer.current) clearInterval(reminderTimer.current) }
-    }, [])
-
-    async function initLocalNotifications() {
-        if (!isNative) return
-        const LocalNotifications = Capacitor?.Plugins?.LocalNotifications
-        if (!LocalNotifications) return
-        try {
-            const perm = await LocalNotifications.requestPermissions()
-            notifReadyRef.current = perm?.display === 'granted' || perm?.display === true
-        } catch {
-            notifReadyRef.current = false
-        }
-    }
-
-    async function checkReminders() {
-        try {
-            const res = await api.get('/ai/reminders')
-            if (res.code === 200) {
-                const list = Array.isArray(res.data) ? res.data : []
-                tryScheduleLocalNotifications(list)
-                processTriggeredReminders(list)
-            }
-        } catch { /* 保留当前状态 */ }
-    }
-
-    async function processTriggeredReminders(list) {
-        const now = Date.now()
-        const cache = getRollForwardMap()
-        const nextCache = { ...cache }
-        for (const item of list || []) {
-            const effective = getReminderTime(item)
-            if (!effective) continue
-            const when = new Date(effective).getTime()
-            if (!Number.isFinite(when)) continue
-            if (when > now || now - when > 5 * 60 * 1000) continue
-            const marker = `${item.id}_${effective}`
-            if (nextCache[item.id] === marker) continue
-            const nextAt = calcNextRemindAt(item)
-            if (!nextAt) {
-                nextCache[item.id] = marker
-                continue
-            }
-            try {
-                await api.put(`/schedules/${item.id}`, { remind_at: nextAt })
-                nextCache[item.id] = marker
-            } catch { /* 保留当前状态 */ }
-        }
-        setRollForwardMap(nextCache)
-    }
-
-    function getReminderTime(r) {
-        return r?.effective_time || r?.remind_at || r?.start_time || null
-    }
-
-    function getRollForwardMap() {
-        try {
-            return JSON.parse(localStorage.getItem('rollforward_map') || '{}') || {}
-        } catch {
-            return {}
-        }
-    }
-
-    function setRollForwardMap(map) {
-        try { localStorage.setItem('rollforward_map', JSON.stringify(map || {})) } catch { /* 保留当前状态 */ }
-    }
-
-    function calcNextRemindAt(schedule) {
-        const base = getReminderTime(schedule)
-        if (!base) return null
-        const d = new Date(base)
-        if (Number.isNaN(d.getTime())) return null
-        if (schedule.repeat_type === 'daily') {
-            d.setDate(d.getDate() + 1)
-            return d.toISOString()
-        }
-        if (schedule.repeat_type === 'weekly') {
-            const targetWeekday = Number(schedule.repeat_weekday)
-            const currentWeekday = d.getDay()
-            let delta = (targetWeekday - currentWeekday + 7) % 7
-            if (delta === 0) delta = 7
-            d.setDate(d.getDate() + delta)
-            return d.toISOString()
-        }
-        return null
-    }
-
-    function loadScheduledMap() {
-        try {
-            return JSON.parse(localStorage.getItem('scheduled_local_notifs') || '{}') || {}
-        } catch {
-            return {}
-        }
-    }
-
-    function saveScheduledMap(map) {
-        try { localStorage.setItem('scheduled_local_notifs', JSON.stringify(map || {})) } catch { /* 保留当前状态 */ }
-    }
-
-    async function tryScheduleLocalNotifications(list) {
-        if (!isNative) return
-        const LocalNotifications = Capacitor?.Plugins?.LocalNotifications
-        if (!LocalNotifications) return
-        if (!notifReadyRef.current) return
-
-        const scheduled = loadScheduledMap()
-        const now = Date.now()
-
-        const notifs = []
-        for (const r of list || []) {
-            const t = getReminderTime(r)
-            if (!t) continue
-            const when = new Date(t).getTime()
-            if (!Number.isFinite(when) || when <= now + 5000) continue
-
-            const key = String(r.id)
-            if (scheduled[key]) continue
-
-            const id = 100000 + Number(r.id || 0)
-            notifs.push({
-                id,
-                title: '🔔 提醒',
-                body: r.title || '日程提醒',
-                schedule: { at: new Date(when) }
-            })
-            scheduled[key] = when
-        }
-
-        if (notifs.length === 0) return
-        try {
-            await LocalNotifications.schedule({ notifications: notifs })
-            saveScheduledMap(scheduled)
-        } catch { /* 保留当前状态 */ }
-    }
-
-
-    // ====== ArrayBuffer -> base64 ======
     function arrayBufferToBase64(buffer) {
         const bytes = new Uint8Array(buffer)
         let binary = ''

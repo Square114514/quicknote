@@ -298,8 +298,12 @@ router.get('/reminders', (req, res) => {
             WHERE user_id = ?
               AND status = 'pending'
               AND COALESCE(remind_at, start_time) IS NOT NULL
-              AND COALESCE(remind_at, start_time) >= datetime('now', 'localtime', '-5 minutes')
-              AND COALESCE(remind_at, start_time) <= datetime('now', 'localtime', '+24 hours')
+              AND (CASE WHEN COALESCE(remind_at, start_time) LIKE '%Z'
+                 THEN datetime(COALESCE(remind_at,start_time),'localtime')
+                 ELSE datetime(COALESCE(remind_at,start_time)) END) >= datetime('now', 'localtime', '-5 minutes')
+              AND (CASE WHEN COALESCE(remind_at, start_time) LIKE '%Z'
+                 THEN datetime(COALESCE(remind_at,start_time),'localtime')
+                 ELSE datetime(COALESCE(remind_at,start_time)) END) <= datetime('now', 'localtime', '+24 hours')
             ORDER BY effective_time ASC
         `).all(req.user.id);
         res.json({ code: 200, data: upcoming });
