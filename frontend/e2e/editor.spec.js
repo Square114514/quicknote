@@ -70,4 +70,12 @@ test('模拟提取，取消不写入，确认可追溯并可撤销', async ({pag
   await page.getByText('撤销本次执行').click()
   await expect(page.getByText('已撤销 1 项')).toBeVisible()
   expect(await list()).toEqual([])
+  await page.route('**/api/ai/chat', route => route.fulfill({
+    contentType:'text/event-stream',body:'data: {"text":"会议摘要"}\n\ndata: [DONE]\n\n'
+  }))
+  await page.getByPlaceholder('提问、摘要或改写…').fill('生成摘要')
+  await page.getByText('发送',{exact:true}).click()
+  await expect(page.getByText('替换全文')).toBeVisible()
+  await page.locator('.note-content-area').fill('已手动更新')
+  await expect(page.getByText('原文已改变，无法直接应用')).toBeVisible()
 })

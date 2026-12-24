@@ -1,3 +1,4 @@
+import Chat from '../ai/Chat'
 import Review from '../schedules/Review'
 import { useState, useRef, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -229,6 +230,7 @@ export default function AI() {
                     }} />
             </div>
 
+            <Chat content={input}/>
             <Review content={input}/>
             {/* 功能选择 2x3 网格 */}
             <div style={{ marginBottom: 16 }}>

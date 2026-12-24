@@ -1,5 +1,6 @@
+import Chat from '../ai/Chat'
 import Review from '../schedules/Review'
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import api, { getToken, canUse } from "../api";
 import { useNoteAutosave } from "../notes/useNoteAutosave";
@@ -71,6 +72,7 @@ export default function NoteDetail() {
 }
 
 function Editor({ id }) {
+  const editor = useRef(null);
   const navigate = useNavigate();
   const { note, status: saveStatus, warning, message, edit, flush, resolve, current } = useNoteAutosave(id);
   const { title, content, summary, category, is_pinned: isPinned } = note || {};
@@ -480,6 +482,7 @@ function Editor({ id }) {
 
       <textarea
         className="note-content-area"
+        ref={editor}
         value={content}
         onChange={(e) => edit({ content: e.target.value })}
         placeholder="写下你的想法..."
@@ -501,6 +504,7 @@ function Editor({ id }) {
         >
           <span style={{ fontSize: 16 }}>🤖</span> AI 智能功能 {!canUse('ai') && '（未授权）'}
         </div>
+        <Chat content={content} selection={editor} edit={edit}/>
         <Review content={content} note={note} flush={flush}/>
         <div
           style={{

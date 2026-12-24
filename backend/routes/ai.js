@@ -97,6 +97,8 @@ router.post('/upload',upload.single('file'),extractFile);
 router.post('/upload-base64',extractFile);
 
 // AI 生成摘要
+router.post('/chat', require('../services/chat').stream);
+
 router.post('/summarize', async (req, res) => {
     try {
         const { content } = req.body;
