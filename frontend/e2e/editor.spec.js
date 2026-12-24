@@ -109,3 +109,34 @@ test('完全离线刷新编辑器，只缓存公开外壳，联网后提交', as
   await expect(page.locator('.note-save-status')).toHaveText('已保存')
   expect((await (await request.get('/api/notes/'+id,{headers})).json()).data.content).toBe('离线输入')
 })
+
+test('请求仍在途中切回编辑器，继续输入不发生自冲突', async ({page,request})=>{
+  const account = await request.post('/api/auth/register',{data:{username:crypto.randomUUID(),password:crypto.randomUUID()}})
+  const { data } = await account.json()
+  const headers = {Authorization:'Bearer '+data.token}
+  const result = await request.post('/api/notes',{headers,data:{title:'慢请求',content:'起点'}})
+  const id = (await result.json()).data.id
+  await page.addInitScript(session=>{
+    localStorage.setItem('token',session.token)
+    localStorage.setItem('user',JSON.stringify(session.user))
+  },data)
+  let release
+  const gate = new Promise(resolve=>{release=resolve})
+  let sent = 0
+  await page.route('**/api/notes/'+id,async route=>{
+    if(route.request().method()==='PUT') { sent++; await gate }
+    await route.continue()
+  })
+  await page.goto('/#/notes/'+id)
+  const text = page.locator('.note-content-area')
+  await text.fill('第一句')
+  await page.locator('.back-btn').click()
+  await page.locator('.note-card-title').first().click()
+  await expect(text).toHaveValue('第一句')
+  await text.fill('第一句和第二句')
+  release()
+  await expect(page.locator('.note-save-status')).toHaveText('已保存')
+  expect(sent).toBe(2)
+  await page.reload()
+  await expect(text).toHaveValue('第一句和第二句')
+})

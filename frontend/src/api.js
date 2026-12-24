@@ -59,7 +59,7 @@ api.interceptors.response.use(
         return body
     },
     err => {
-        if (err.response?.status === 401) {
+        if (err.response?.status === 401 && err.config?.headers?.Authorization === 'Bearer ' + getToken()) {
             clearAuth();
             window.location.hash = '#/login';
         }

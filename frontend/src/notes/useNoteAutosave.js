@@ -5,6 +5,9 @@ import api, { getServerUrl, getUser } from '../api'
 import { saveQueue } from './queue'
 import { draft } from './drafts'
 
+// 路由切回时接管还在保存的队列，避免旧请求完成后删除新草稿。
+const saving = new Map()
+
 export function useNoteAutosave(id) {
   const queue = useRef(null)
   const [state, update] = useReducer((s, patch) => ({ ...s, ...patch }), { status: 'loading' })
@@ -16,9 +19,20 @@ export function useNoteAutosave(id) {
     const tab = sessionStorage.getItem('draft-tab') || Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')
     sessionStorage.setItem('draft-tab', tab)
     const key = JSON.stringify([origin, user, id, tab])
+    const report = (status, note) => {
+      if (!controller.signal.aborted) update({ status, note })
+    }
     const warn = () => update({ warning: '无法使用本地草稿，请保存成功后再离开' })
     const flush = () => queue.current?.flush()
+    let session
     async function load() {
+      session = saving.get(key)
+      if (session) {
+        session.report = report
+        queue.current = session.queue
+        report(session.status, session.queue.current())
+        return
+      }
       const local = await draft(key).catch(warn)
       if (controller.signal.aborted) return
       let note
@@ -42,10 +56,12 @@ export function useNoteAutosave(id) {
         }
         return saved
       }
-      const report = (status, note) => {
-        if (!controller.signal.aborted) update({ status, note })
-      }
-      queue.current = saveQueue(note, send, value => draft(key, value).catch(warn), report)
+      session = { report, status:'saved' }
+      session.queue = saveQueue(note, send, value => draft(key, value).catch(warn), (status, value) => {
+        session.status = status
+        session.report(status,value)
+      })
+      queue.current = session.queue
       if (local && (local === note || ['title','content','summary','category','is_pinned'].some(k => local[k] !== note[k]))) {
         update({ warning: '已恢复本地草稿' })
         queue.current.edit(local)
@@ -62,7 +78,12 @@ export function useNoteAutosave(id) {
       window.removeEventListener('pagehide', flush)
       window.removeEventListener('blur', flush)
       window.removeEventListener('online', flush)
-      flush()
+      if (session?.queue) {
+        saving.set(key,session)
+        session.queue.flush().finally(() => {
+          if (saving.get(key) === session) saving.delete(key)
+        })
+      }
       queue.current = null
     }
   }, [id])
