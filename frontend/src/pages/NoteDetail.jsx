@@ -1,6 +1,7 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import api, { getToken, canUse } from "../api";
+import { useNoteAutosave } from "../notes/useNoteAutosave";
 import AttachmentManager from "../components/AttachmentManager";
 import ShareModal from "../components/ShareModal";
 
@@ -65,38 +66,17 @@ function MindMapView({ data, level = 0 }) {
 
 export default function NoteDetail() {
   const { id } = useParams();
+  return <Editor key={id} id={id} />;
+}
+
+function Editor({ id }) {
   const navigate = useNavigate();
-  const [note, setNote] = useState(null);
-  const [title, setTitle] = useState("");
-  const [content, setContent] = useState("");
-  const [summary, setSummary] = useState("");
-  const [category, setCategory] = useState("");
-  const [saveStatus, setSaveStatus] = useState("saved"); // saved | saving | unsaved | error
-  const [isPinned, setIsPinned] = useState(false);
+  const { note, status: saveStatus, warning, message, edit, flush, resolve, current } = useNoteAutosave(id);
+  const { title, content, summary, category, is_pinned: isPinned } = note || {};
   const [versions, setVersions] = useState([]);
   const [showVersions, setShowVersions] = useState(false);
   const [versionsLoading, setVersionsLoading] = useState(false);
   const [snapshotSaving, setSnapshotSaving] = useState(false);
-  const skipAutoSaveRef = useRef(true);
-  const autoSaveTimerRef = useRef(null);
-  const snapshotTimerRef = useRef(null);
-  const baselineRef = useRef("");
-  const dirtySinceSnapshotRef = useRef(false);
-  const latestFieldsRef = useRef({
-    title: "",
-    content: "",
-    summary: "",
-    category: "未分类",
-    isPinned: false,
-  });
-
-  function snapshotFields(t, c, cat) {
-    return JSON.stringify({
-      title: t ?? "",
-      content: c ?? "",
-      category: cat ?? "未分类",
-    });
-  }
   const [aiLoading, setAiLoading] = useState("");
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [showShare, setShowShare] = useState(false);
@@ -104,16 +84,6 @@ export default function NoteDetail() {
   const [deleting, setDeleting] = useState(false);
   const [toast, setToast] = useState("");
   const [exporting, setExporting] = useState("");
-
-  useEffect(() => {
-    latestFieldsRef.current = {
-      title,
-      content,
-      summary,
-      category,
-      isPinned,
-    };
-  }, [title, content, summary, category, isPinned]);
 
   // 扩展 AI 结果
   const [aiResult, setAiResult] = useState("");
@@ -128,33 +98,6 @@ export default function NoteDetail() {
     }
   }, [toast]);
 
-  const persistNote = useCallback(
-    async () => {
-      setSaveStatus("saving");
-      try {
-        const res = await api.put(`/notes/${id}`, {
-          title,
-          content,
-          summary,
-          category,
-          is_pinned: isPinned,
-        });
-        if (res.code === 200) {
-          setSaveStatus("saved");
-          baselineRef.current = snapshotFields(title, content, category);
-          if (res.data) setNote(res.data);
-          return res.data;
-        } else {
-          setSaveStatus("error");
-        }
-      } catch {
-        setSaveStatus("error");
-      }
-      return null;
-    },
-    [id, title, content, summary, category, isPinned],
-  );
-
   const loadVersions = useCallback(async () => {
     setVersionsLoading(true);
     try {
@@ -167,170 +110,21 @@ export default function NoteDetail() {
     }
   }, [id]);
 
-  const triggerSnapshot = useCallback(
-    async (triggerType = "manual", options = {}) => {
-      if (snapshotSaving && triggerType === "manual") return;
-      if (options.ensureSaved) {
-        const current = snapshotFields(title, content, category);
-        if (current !== baselineRef.current) {
-          await persistNote();
-        }
-      }
-      if (triggerType === "manual") setSnapshotSaving(true);
-      try {
-        const res = await api.post(`/notes/${id}/versions`, {
-          trigger_type: triggerType,
-        });
-        if (res.code === 200) {
-          if (triggerType === "manual") setToast("✅ 当前版本已保存");
-          dirtySinceSnapshotRef.current = false;
-          if (showVersions || triggerType === "manual") await loadVersions();
-        } else if (triggerType === "manual") {
-          setToast("❌ " + (res.message || "保存版本失败"));
-        }
-      } catch {
-        if (triggerType === "manual") setToast("❌ 保存版本失败");
-      } finally {
-        if (triggerType === "manual") setSnapshotSaving(false);
-      }
-    },
-    [
-      id,
-      title,
-      content,
-      category,
-      persistNote,
-      showVersions,
-      loadVersions,
-      snapshotSaving,
-    ],
-  );
-
-  useEffect(() => {
-    const controller = new AbortController();
-    async function loadNote() {
-      skipAutoSaveRef.current = true;
-      dirtySinceSnapshotRef.current = false;
-      if (autoSaveTimerRef.current) {
-        clearTimeout(autoSaveTimerRef.current);
-        autoSaveTimerRef.current = null;
-      }
-      try {
-        const res = await api.get(`/notes/${id}`, { signal: controller.signal });
-        if (controller.signal.aborted) return;
-        if (res.code === 200) {
-          setNote(res.data);
-          setTitle(res.data.title);
-          setContent(res.data.content);
-          setSummary(res.data.summary || "");
-          setCategory(res.data.category || "未分类");
-          setIsPinned(!!res.data.is_pinned);
-          setSaveStatus("saved");
-          baselineRef.current = snapshotFields(
-            res.data.title,
-            res.data.content,
-            res.data.category || "未分类",
-          );
-        }
-      } catch (err) {
-        if (controller.signal.aborted) return;
-        setToast(err.message || "加载笔记失败");
-      }
-      skipAutoSaveRef.current = false;
-    }
-    loadNote();
-    return () => controller.abort();
-  }, [id]);
-
-  useEffect(() => {
-    if (skipAutoSaveRef.current || !note) return;
-    const current = snapshotFields(title, content, category);
-    if (current === baselineRef.current) return;
-    setSaveStatus("unsaved");
-    dirtySinceSnapshotRef.current = true;
-    if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
-    autoSaveTimerRef.current = setTimeout(() => {
-      persistNote();
-    }, 800);
-    return () => {
-      if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
-    };
-  }, [title, content, category, note, persistNote]);
-
-  useEffect(() => {
-    if (!note) return;
-
-    const flushAndSnapshot = async (triggerType) => {
-      const current = snapshotFields(title, content, category);
-      if (current !== baselineRef.current) {
-        await persistNote();
-      }
-      await triggerSnapshot(triggerType);
-    };
-
-    const handleWindowBlur = () => {
-      flushAndSnapshot("blur");
-    };
-
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === "hidden") {
-        flushAndSnapshot("blur");
-      }
-    };
-
-    const handleBeforeUnload = () => {
-      const current = latestFieldsRef.current;
-      const payload = JSON.stringify({
-        title: current.title,
-        content: current.content,
-        summary: current.summary,
-        category: current.category,
-        is_pinned: current.isPinned,
-      });
-      const token = getToken();
-      fetch(`${api.defaults.baseURL}/notes/${id}`, {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: token ? `Bearer ${token}` : "",
-        },
-        body: payload,
-        keepalive: true,
-      }).then(() => {
-        fetch(`${api.defaults.baseURL}/notes/${id}/versions`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: token ? `Bearer ${token}` : "",
-          },
-          body: JSON.stringify({ trigger_type: "unload" }),
-          keepalive: true,
-        }).catch(() => {});
-      }).catch(() => {});
-    };
-
-    window.addEventListener("blur", handleWindowBlur);
-    window.addEventListener("beforeunload", handleBeforeUnload);
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    snapshotTimerRef.current = setInterval(() => {
-      if (dirtySinceSnapshotRef.current) {
-        flushAndSnapshot("interval");
-      }
-    }, 5 * 60 * 1000);
-
-    return () => {
-      window.removeEventListener("blur", handleWindowBlur);
-      window.removeEventListener("beforeunload", handleBeforeUnload);
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
-      if (snapshotTimerRef.current) {
-        clearInterval(snapshotTimerRef.current);
-        snapshotTimerRef.current = null;
-      }
-    };
-  }, [id, note, title, content, category, persistNote, triggerSnapshot]);
-
   async function saveCurrentVersion() {
-    await triggerSnapshot("manual", { ensureSaved: true });
+    setSnapshotSaving(true);
+    try {
+      const saved = await flush();
+      if (!saved) throw Error("请先解决保存问题");
+      const result = await api.post(`/notes/${id}/versions`, { revision: saved.revision, trigger_type: "manual" });
+      if (result.code !== 200) throw Error(result.message);
+      setToast("当前版本已保存");
+      return true;
+    } catch (error) {
+      setToast(error.message);
+      return false;
+    } finally {
+      setSnapshotSaving(false);
+    }
   }
 
   async function openVersions() {
@@ -348,22 +142,9 @@ export default function NoteDetail() {
     });
   }
 
-  async function togglePin() {
-    const next = !isPinned;
-    setIsPinned(next);
-    try {
-      const res = await api.put(`/notes/${id}`, { is_pinned: next });
-      if (res.code === 200) {
-        setNote(res.data);
-        setToast(next ? "📌 已置顶" : "已取消置顶");
-      } else {
-        setIsPinned(!next);
-        setToast("❌ 操作失败");
-      }
-    } catch {
-      setIsPinned(!next);
-      setToast("❌ 网络错误");
-    }
+  function togglePin() {
+    edit({ is_pinned: Number(!isPinned) });
+    flush();
   }
 
   async function deleteNote() {
@@ -374,6 +155,7 @@ export default function NoteDetail() {
   async function confirmDelete() {
     setDeleting(true);
     try {
+      if (!await flush()) throw Error("保存失败");
       const res = await api.delete(`/notes/${id}`);
       setShowDeleteConfirm(false);
       if (res?.code === 200) {
@@ -455,26 +237,18 @@ export default function NoteDetail() {
       if (action === "summarize") {
         res = await api.post("/ai/summarize", { content });
         if (res.code === 200) {
-          setSummary(res.data.summary);
-          await api.put(`/notes/${id}`, {
-            summary: res.data.summary,
-            is_pinned: isPinned,
-          });
-          setSaveStatus("saved");
-          setAiResult("✅ 摘要已生成并保存");
+          if (current()?.content !== content) throw Error("原文已变化，请重新生成");
+          setAiResult(res.data.summary);
+          if (window.confirm("将以下内容保存为摘要？\n" + res.data.summary)) edit({ summary: res.data.summary });
         } else {
           setAiResult("❌ " + (res.message || "操作失败"));
         }
       } else if (action === "classify") {
         res = await api.post("/ai/classify", { content });
         if (res.code === 200) {
-          setCategory(res.data.category);
-          await api.put(`/notes/${id}`, {
-            category: res.data.category,
-            is_pinned: isPinned,
-          });
-          setSaveStatus("saved");
-          setAiResult(`📂 已分类为：${res.data.category}`);
+          if (current()?.content !== content) throw Error("原文已变化，请重新生成");
+          edit({ category: res.data.category });
+          setAiResult(`分类建议：${res.data.category}`);
         } else {
           setAiResult("❌ " + (res.message || "操作失败"));
         }
@@ -514,6 +288,7 @@ export default function NoteDetail() {
     setAiLoading("");
   }
 
+  if (saveStatus === "failed") return <div role="alert">{message}<button onClick={() => location.reload()}>重试</button><button onClick={() => navigate("/notes")}>返回</button></div>;
   if (!note)
     return (
       <div className="loading">
@@ -657,7 +432,7 @@ export default function NoteDetail() {
       <input
         className="note-title-input"
         value={title}
-        onChange={(e) => setTitle(e.target.value)}
+        onChange={(e) => edit({ title: e.target.value })}
         placeholder="笔记标题"
       />
 
@@ -681,8 +456,14 @@ export default function NoteDetail() {
               ? "已保存"
               : saveStatus === "unsaved"
                 ? "待保存"
-                : "保存失败"}
+                : saveStatus === "conflict" ? "其他页面已修改" : navigator.onLine ? "保存失败" : "离线待同步"}
         </span>
+        {warning && <small role="status">{warning}</small>}
+        {saveStatus === "error" && <button onClick={flush}>重试保存</button>}
+        {saveStatus === "conflict" && <>
+          <button onClick={() => resolve(true)}>保留本地并覆盖云端</button>
+          <button onClick={() => resolve(false)}>放弃本地，使用云端</button>
+        </>}
         {isPinned ? (
           <span
             className="tag-badge"
@@ -699,7 +480,7 @@ export default function NoteDetail() {
       <textarea
         className="note-content-area"
         value={content}
-        onChange={(e) => setContent(e.target.value)}
+        onChange={(e) => edit({ content: e.target.value })}
         placeholder="写下你的想法..."
       />
 
@@ -916,6 +697,19 @@ export default function NoteDetail() {
                     </div>
                     <div className="note-history-preview">
                       {version.title || "无标题"}
+                      <details>
+                        <summary>预览与对比</summary>
+                        <strong>历史正文</strong><pre style={{whiteSpace:"pre-wrap"}}>{version.content}</pre>
+                        <strong>当前正文</strong><pre style={{whiteSpace:"pre-wrap"}}>{content}</pre>
+                        <button disabled={snapshotSaving} onClick={async () => {
+                          const before = current();
+                          if (!window.confirm("保存当前快照并恢复这个版本？") || !await saveCurrentVersion()) return;
+                          if (current().content !== before.content || current().title !== before.title) return setToast("原文已变化");
+                          const { title, content, summary, category, is_pinned } = version;
+                          edit({ title, content, summary, category, is_pinned });
+                          if (await flush()) setShowVersions(false);
+                        }}>恢复此版本</button>
+                      </details>
                     </div>
                   </div>
                 ))}

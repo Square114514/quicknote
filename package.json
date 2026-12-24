@@ -15,8 +15,9 @@
     "test:backend": "pnpm --filter ./backend run test",
     "android:sync": "pnpm --filter ./frontend exec cap sync android",
     "android:open": "pnpm --filter ./frontend exec cap open android",
-    "check": "pnpm lint && pnpm test:frontend && pnpm test:backend && pnpm build",
-    "android:build": "pnpm build && pnpm android:sync && cd frontend/android && bash gradlew assembleDebug"
+    "check": "pnpm typecheck && pnpm lint && pnpm test:frontend && pnpm test:backend && pnpm build",
+    "android:build": "pnpm build && pnpm android:sync && cd frontend/android && bash gradlew assembleDebug",
+    "typecheck": "pnpm --filter ./frontend exec tsc --noEmit"
   },
   "packageManager": "pnpm@12.3.4"
 }
