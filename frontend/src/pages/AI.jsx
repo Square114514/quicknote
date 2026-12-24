@@ -1,42 +1,11 @@
+import MindMapView from '../ai/MindMapView'
+import { parseGraph, parseTree } from '../ai/visuals'
 import Knowledge from '../ai/Knowledge'
 import Chat from '../ai/Chat'
 import Review from '../schedules/Review'
 import { useState, useRef, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import api, { canUse } from '../api'
-
-// 思维导图渲染组件
-function MindMapView({ data, level = 0 }) {
-    if (!data) return null
-    const colors = ['#6C63FF', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6']
-    const color = colors[level % colors.length]
-
-    return (
-        <div style={{ paddingLeft: level > 0 ? 16 : 0 }}>
-            <div style={{
-                display: 'flex', alignItems: 'center', gap: 8, padding: '6px 0'
-            }}>
-                {level > 0 && (
-                    <div style={{
-                        width: 8, height: 8, borderRadius: '50%', background: color,
-                        flexShrink: 0
-                    }} />
-                )}
-                <span style={{
-                    fontSize: level === 0 ? 16 : level === 1 ? 14 : 13,
-                    fontWeight: level <= 1 ? 600 : 400,
-                    color: level === 0 ? 'var(--text-primary)' : level === 1 ? 'var(--text-primary)' : 'var(--text-secondary)'
-                }}>
-                    {data.title}
-                </span>
-            </div>
-            {level === 0 && <div style={{ height: 1, background: `linear-gradient(90deg, ${color}, transparent)`, margin: '4px 0 8px' }} />}
-            {data.children && data.children.map((child, i) => (
-                <MindMapView key={i} data={child} level={level + 1} />
-            ))}
-        </div>
-    )
-}
 
 // 知识图谱渲染组件
 function KnowledgeGraphView({ data }) {
@@ -169,7 +138,7 @@ export default function AI() {
             } else if (action === 'mindmap') {
                 res = await api.post('/ai/mindmap', { content: input })
                 if (res.code === 200 && res.data.mindmap) {
-                    setMindmapData(res.data.mindmap)
+                    setMindmapData(parseTree(res.data.mindmap))
                     setResult('✅ 思维导图生成成功')
                 } else {
                     setResult(res.data?.raw || res.message || '❌ 生成失败')
@@ -177,7 +146,7 @@ export default function AI() {
             } else if (action === 'knowledge') {
                 res = await api.post('/ai/knowledge-graph')
                 if (res.code === 200 && res.data.graph) {
-                    setGraphData(res.data.graph)
+                    setGraphData(parseGraph(res.data.graph))
                     setResult(`✅ 知识图谱已生成（${res.data.graph.nodes?.length || 0} 个节点，${res.data.graph.edges?.length || 0} 条关系）`)
                 } else {
                     setResult(res.message || '❌ 生成失败')

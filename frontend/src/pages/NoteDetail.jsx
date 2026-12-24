@@ -1,3 +1,5 @@
+import MindMapView from '../ai/MindMapView'
+import { parseTree } from '../ai/visuals'
 import Chat from '../ai/Chat'
 import Review from '../schedules/Review'
 import { useState, useEffect, useCallback, useRef } from "react";
@@ -7,64 +9,6 @@ import { useNoteAutosave } from "../notes/useNoteAutosave";
 import AttachmentManager from "../components/AttachmentManager";
 import ShareModal from "../components/ShareModal";
 
-
-// 思维导图渲染组件
-function MindMapView({ data, level = 0 }) {
-  if (!data) return null;
-  const colors = ["#6C63FF", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6"];
-  const color = colors[level % colors.length];
-  return (
-    <div style={{ paddingLeft: level > 0 ? 14 : 0 }}>
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 6,
-          padding: "5px 0",
-        }}
-      >
-        {level > 0 && (
-          <div
-            style={{
-              width: 7,
-              height: 7,
-              borderRadius: "50%",
-              background: color,
-              flexShrink: 0,
-            }}
-          />
-        )}
-        <span
-          style={{
-            fontSize: level === 0 ? 15 : level === 1 ? 13 : 12,
-            fontWeight: level <= 1 ? 600 : 400,
-            color:
-              level === 0
-                ? "var(--text-primary)"
-                : level === 1
-                  ? "var(--text-primary)"
-                  : "var(--text-secondary)",
-          }}
-        >
-          {data.title}
-        </span>
-      </div>
-      {level === 0 && (
-        <div
-          style={{
-            height: 1,
-            background: `linear-gradient(90deg, ${color}, transparent)`,
-            margin: "3px 0 6px",
-          }}
-        />
-      )}
-      {data.children &&
-        data.children.map((child, i) => (
-          <MindMapView key={i} data={child} level={level + 1} />
-        ))}
-    </div>
-  );
-}
 
 export default function NoteDetail() {
   const { id } = useParams();
@@ -99,7 +43,6 @@ function Editor({ id }) {
   // 扩展 AI 结果
   const [aiResult, setAiResult] = useState("");
   const [mindmapData, setMindmapData] = useState(null);
-  const [graphData, setGraphData] = useState(null);
 
   // Toast 自动消失
   useEffect(() => {
@@ -241,7 +184,6 @@ function Editor({ id }) {
     setAiLoading(action);
     setAiResult("");
     setMindmapData(null);
-    setGraphData(null);
 
     try {
       let res;
@@ -287,7 +229,7 @@ function Editor({ id }) {
       } else if (action === "mindmap") {
         res = await api.post("/ai/mindmap", { content });
         if (res.code === 200 && res.data.mindmap) {
-          setMindmapData(res.data.mindmap);
+          setMindmapData(parseTree(res.data.mindmap));
           setAiResult("✅ 思维导图已生成");
         } else {
           setAiResult(res.data?.raw || res.message || "❌ 生成失败");
@@ -618,7 +560,7 @@ function Editor({ id }) {
       )}
 
       {/* AI 文字结果 */}
-      {aiResult && !aiLoading && !mindmapData && !graphData && (
+      {aiResult && !aiLoading && !mindmapData && (
         <div
           style={{
             background: aiResult.startsWith("❌")
