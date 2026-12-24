@@ -10,3 +10,15 @@ it('跨块拼帧，尾帧只发送一次，积压时停止', () => {
   expect(queue.next(true)).toBeUndefined()
   expect(() => queue.push(new Uint8Array(1280*41))).toThrow()
 })
+
+it.each([30,300])('按时排空 %d 秒合成 PCM 采样，检查字节总数', seconds=>{
+  const queue = frameBuffer()
+  let count = 0
+  for (let remaining = seconds*32000; remaining > 0; remaining -= 8192) {
+    queue.push(new Uint8Array(Math.min(remaining,8192)))
+    let frame
+    while ((frame=queue.next())) count+=frame.byteLength
+  }
+  count += queue.next(true)?.byteLength || 0
+  expect(count).toBe(seconds*32000)
+})
