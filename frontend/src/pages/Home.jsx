@@ -72,7 +72,7 @@ export default function Home() {
 
     async function loadRecent() {
         try {
-            const res = await api.get('/notes')
+            const res = await api.get('/notes', {params:{view:'brief',limit:3}})
             if (res.code === 200) setRecentNotes(res.data.slice(0, 3))
         } catch { /* 保留当前状态 */ }
     }

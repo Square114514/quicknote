@@ -169,6 +169,11 @@ function SortDropdown({ value, onChange }) {
 
 export default function Notes() {
     const [notes, setNotes] = useState([])
+    const [page, setPage] = useState(0)
+    const [more, setMore] = useState(false)
+    const [pending, setPending] = useState(true)
+    const [failure, setFailure] = useState('')
+    const [typing, setTyping] = useState(false)
     const [search, setSearch] = useState('')
     const [category, setCategory] = useState('全部')
     const [sortBy, setSortBy] = useState(() => localStorage.getItem('notes_sort') || 'updated_desc')
@@ -188,21 +193,33 @@ export default function Notes() {
     useEffect(() => { localStorage.setItem('notes_sort', sortBy) }, [sortBy])
     useEffect(() => {
         const controller = new AbortController()
-        const params = { sort: sortBy }
+        if (typing) return
+        const params = { sort: sortBy, view:'brief', limit:30, offset:page*30 }
         if (category !== '全部') params.category = category
         if (search) params.search = search
-        api.get('/notes', { params, signal: controller.signal }).then(res => {
-            if (res.code === 200 && !controller.signal.aborted) setNotes(res.data)
-        }).catch(() => { /* 保留当前列表 */ })
-        return () => controller.abort()
-    }, [category, search, sortBy, revision])
+        const timer = setTimeout(async () => {
+            setPending(true)
+            setFailure('')
+            try {
+                const res = await api.get('/notes', { params, signal:controller.signal })
+                if (controller.signal.aborted) return
+                setNotes(res.data)
+                setMore(res.hasMore)
+            } catch (error) {
+                if (!controller.signal.aborted) setFailure(error.message)
+            } finally {
+                if (!controller.signal.aborted) setPending(false)
+            }
+        }, search ? 250 : 0)
+        return () => { clearTimeout(timer); controller.abort() }
+    }, [category, search, sortBy, revision, typing, page])
 
     async function togglePin(e, note) {
         e.stopPropagation()
         try {
-            const res = await api.put(`/notes/${note.id}`, { is_pinned: !note.is_pinned })
+            const res = await api.put(`/notes/${note.id}`, { is_pinned: !note.is_pinned, revision:note.revision })
             if (res.code === 200) setRevision(n => n + 1)
-        } catch { /* 保留当前状态 */ }
+        } catch (error) { setFailure(error.message) }
     }
 
     useEffect(() => {
@@ -261,7 +278,7 @@ export default function Notes() {
             }}>
                 <h1 className="page-title-text">我的笔记</h1>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>{notes.length} 条</span>
+                    <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>本页 {notes.length} 条</span>
                     <BackupMenu />
                 </div>
             </div>
@@ -270,21 +287,22 @@ export default function Notes() {
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
                     <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
                 </svg>
-                <input placeholder="搜索笔记..." value={search} onChange={e => setSearch(e.target.value)} />
+                <input placeholder="搜索笔记..." value={search} onCompositionStart={()=>setTyping(true)} onCompositionEnd={()=>setTyping(false)} onChange={e => {setPage(0);setSearch(e.target.value)}} />
             </div>
 
             <div className="notes-toolbar">
-                <SortDropdown value={sortBy} onChange={setSortBy} />
+                <SortDropdown value={sortBy} onChange={v=>{setPage(0);setSortBy(v)}} />
             </div>
 
             <div className="filter-tags">
                 {categories.map(c => (
                     <button key={c} className={`filter-tag ${category === c ? 'active' : ''}`}
-                        onClick={() => setCategory(c)}>{c}</button>
+                        onClick={() => {setPage(0);setCategory(c)}}>{c}</button>
                 ))}
             </div>
 
-            {notes.length === 0 ? (
+            {failure ? <div role="alert">{failure}<button onClick={()=>setRevision(n=>n+1)}>重试</button></div> :
+             pending ? <p role="status">正在加载…</p> : notes.length === 0 ? (
                 <div className="empty-state">
                     <div className="empty-state-icon">📝</div>
                     <div className="empty-state-text">暂无笔记，点击 + 创建</div>
@@ -322,6 +340,11 @@ export default function Notes() {
                 ))
             )}
 
+            {(page > 0 || more) && <nav aria-label="笔记分页">
+                <button className="btn btn-outline" disabled={pending || page===0} onClick={()=>setPage(page-1)}>上一页</button>
+                第 {page+1} 页
+                <button className="btn btn-outline" disabled={pending || !more} onClick={()=>setPage(page+1)}>下一页</button>
+            </nav>}
             <button className="fab" onClick={() => setShowTplPicker(true)}>+</button>
 
             {/* 模板选择器 */}

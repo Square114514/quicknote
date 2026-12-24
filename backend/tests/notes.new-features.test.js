@@ -103,6 +103,23 @@ test('Notes new features', async (t) => {
     assert.equal((await request(baseUrl,'GET',path+'/versions',null,authHeader(userId))).data.length,1);
   });
 
+  await t.test('摘要列表分页、全文兼容和按用户统计', async () => {
+    cleanup(userId);
+    insertNote(otherUserId);
+    for (let i=0; i<4; i++) insertNote(userId,{content:'字'.repeat(100)});
+    const get = query => request(baseUrl,'GET','/api/notes'+query,null,authHeader(userId));
+    const first = await get('?limit=3&view=brief');
+    assert.equal(first.data.length,3);
+    assert.equal(first.data[0].content.length,80);
+    assert.equal(first.hasMore,true);
+    const second = await get('?limit=3&offset=3');
+    assert.equal(second.data.length,1);
+    assert.equal(second.data[0].content.length,100);
+    assert.equal((await get('/stats')).data.notes,4);
+    assert.equal((await get('?limit=-1')).code,400);
+    cleanup(userId);
+  });
+
   // ==================== 黑盒测试 ====================
 
   await t.test('[黑盒] 未登录应返回 401', async () => {

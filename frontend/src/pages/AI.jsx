@@ -1,5 +1,5 @@
 import Review from '../schedules/Review'
-import { useState, useRef } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import api, { canUse } from '../api'
 
@@ -90,6 +90,9 @@ export default function AI() {
     const [uploading, setUploading] = useState(false)
     const [mindmapData, setMindmapData] = useState(null)
     const [graphData, setGraphData] = useState(null)
+    const upload = useRef(null)
+    const [progress,setProgress] = useState(0)
+    useEffect(()=>()=>upload.current?.abort(),[])
     const fileInputRef = useRef(null)
 
     const actions = [
@@ -107,25 +110,20 @@ export default function AI() {
         setUploading(true)
         setUploadedFile(null)
 
-        const reader = new FileReader()
-        reader.onload = async () => {
-            try {
-                const base64 = reader.result.split(',')[1]
-                const res = await api.post('/ai/upload-base64', {
-                    filename: file.name,
-                    fileData: base64
-                }, { timeout: 60000 })
-                if (res.code === 200) {
-                    setInput(res.data.text)
-                    setUploadedFile({ name: res.data.filename, length: res.data.length })
-                } else {
-                    alert(res.message || '文件上传失败')
-                }
-            } catch (error) { alert(error.message) }
-            setUploading(false)
-        }
-        reader.onerror = () => { alert('文件读取失败'); setUploading(false) }
-        reader.readAsDataURL(file)
+        const form = new FormData()
+        form.append('file', file)
+        upload.current = new AbortController()
+        setProgress(0)
+        try {
+            const { data } = await api.post('/ai/upload', form, {
+                signal:upload.current.signal,
+                onUploadProgress:({loaded,total}) => setProgress(total ? Math.round(100*loaded/total) : 0)
+            })
+            setInput(data.text)
+            setUploadedFile({name:file.name,length:data.length,truncated:data.length > data.text.length})
+        } catch (error) {
+            if (!upload.current.signal.aborted) alert(error.message)
+        } finally { setUploading(false) }
         e.target.value = ''
     }
 
@@ -207,15 +205,15 @@ export default function AI() {
                     background: 'var(--summary-gradient)', marginBottom: 12,
                     overflow: 'hidden'
                 }}>
-                    <input ref={fileInputRef} type="file" accept=".pdf,.docx,.txt"
+                    <input disabled={uploading} ref={fileInputRef} type="file" accept=".pdf,.docx,.txt"
                         onChange={handleFileUpload} style={{ display: 'none' }} />
                     {uploading ? (
-                        <div><div className="spinner" style={{ margin: '0 auto 8px', width: 24, height: 24 }} /><div style={{ fontSize: 13, color: 'var(--primary)' }}>解析中...</div></div>
+                        <div><div className="spinner" style={{ margin: '0 auto 8px', width: 24, height: 24 }} /><div style={{ fontSize: 13, color: 'var(--primary)' }}>上传 {progress}% · 解析中 <button onClick={e=>{e.stopPropagation();upload.current.abort()}}>取消</button></div></div>
                     ) : uploadedFile ? (
                         <div style={{ overflow: 'hidden' }}>
                             <span style={{ fontSize: 20 }}>📄</span>
                             <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%', padding: '0 8px' }}>{uploadedFile.name}</div>
-                            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>已提取 {uploadedFile.length} 字 · 点击重新上传</div>
+                            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>共 {uploadedFile.length} 字 {uploadedFile.truncated && "（仅使用前 10000 字）"} · 点击重新上传</div>
                         </div>
                     ) : (
                         <div><span style={{ fontSize: 24 }}>📁</span><div style={{ fontSize: 13, fontWeight: 600, marginTop: 4, color: 'var(--text-primary)' }}>上传文件</div><div style={{ fontSize: 11, color: 'var(--text-muted)' }}>PDF / Word / TXT</div></div>

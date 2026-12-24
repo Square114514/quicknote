@@ -15,13 +15,12 @@ export default function Profile() {
     useEffect(() => {
         async function loadData() {
             try {
-                const [notesRes, schedulesRes, tagsRes] = await Promise.all([
-                    api.get('/notes'),
-                    api.get('/schedules'),
+                const [stats, tagsRes] = await Promise.all([
+                    api.get('/notes/stats'),
                     api.get('/tags')
                 ])
-                if (notesRes.code === 200) setNoteCount(notesRes.data.length)
-                if (schedulesRes.code === 200) setScheduleCount(schedulesRes.data.length)
+                setNoteCount(stats.data.notes)
+                setScheduleCount(stats.data.schedules)
                 if (tagsRes.code === 200) setTags(tagsRes.data)
             } catch { /* 保留初始值 */ }
         }

@@ -147,11 +147,20 @@ function shouldAutoSnapshot(before, after, latestVersion) {
     return contentDelta > SNAPSHOT_CONTENT_THRESHOLD || metadataChanged;
 }
 
+router.get('/stats', (req,res) => {
+    const data = db.prepare(`SELECT
+        (SELECT count(*) FROM notes WHERE user_id=? AND deleted_at IS NULL) notes,
+        (SELECT count(*) FROM schedules WHERE user_id=?) schedules`).get(req.user.id,req.user.id);
+    res.json({code:200,data});
+});
+
 // 获取笔记列表（排除已删除）
 router.get('/', (req, res) => {
     try {
         const { category, search, sort } = req.query;
-        let sql = 'SELECT * FROM notes WHERE user_id = ? AND deleted_at IS NULL';
+        const brief = req.query.view === 'brief';
+        const columns = brief ? 'id,title,category,is_pinned,is_voice,revision,created_at,updated_at,substr(summary,1,80) summary,substr(content,1,80) content' : '*';
+        let sql = `SELECT ${columns} FROM notes WHERE user_id = ? AND deleted_at IS NULL`;
         const params = [req.user.id];
         if (category && category !== '全部') {
             sql += ' AND category = ?';
@@ -163,10 +172,22 @@ router.get('/', (req, res) => {
             sql += " AND (title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\')";
             params.push(`%${escapedSearch}%`, `%${escapedSearch}%`);
         }
-        const orderBy = NOTE_SORT_OPTIONS[sort] || NOTE_SORT_OPTIONS.updated_desc;
+        const orderBy = Object.hasOwn(NOTE_SORT_OPTIONS,sort) ? NOTE_SORT_OPTIONS[sort] : NOTE_SORT_OPTIONS.updated_desc;
         sql += ` ORDER BY is_pinned DESC, ${orderBy}`;
+        sql += ', id DESC';
+        let limit;
+        if (req.query.limit !== undefined) {
+            limit = Number(req.query.limit);
+            const offset = Number(req.query.offset ?? 0);
+            if (!Number.isInteger(limit) || limit < 1 || limit > 100 || !Number.isSafeInteger(offset) || offset < 0)
+                return res.status(400).json({code:400,message:'分页范围无效'});
+            sql += ' LIMIT ? OFFSET ?';
+            params.push(limit+1, offset);
+        }
         const notes = db.prepare(sql).all(...params);
-        res.json({ code: 200, data: notes });
+        const hasMore = notes.length > limit;
+        if (hasMore) notes.pop();
+        res.json({ code: 200, data: notes, hasMore });
     } catch (e) {
         res.json({ code: 500, message: '处理失败' });
     }
