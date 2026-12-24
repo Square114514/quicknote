@@ -1,3 +1,4 @@
+import { frameBuffer } from '../voice/frames'
 import Review from '../schedules/Review'
 import { useState, useEffect, useEffectEvent, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -9,7 +10,18 @@ const isNative = Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePl
 export default function Home() {
     const [recording, setRecording] = useState(false)
     const [pressing, setPressing] = useState(false)
-    const [transcript, setTranscript] = useState('')
+    const draftKey = 'voice:' + api.defaults.baseURL + ':' + getUser()?.id
+    const [transcript, setTranscript] = useState(() => sessionStorage.getItem(draftKey) || '')
+    const [voiceError, setVoiceError] = useState('')
+    const [saving, setSaving] = useState(false)
+    const quickTimer = useRef(null)
+    const closeTimer = useRef(null)
+    const ending = useRef(false)
+    const failure = useRef('')
+    function updateTranscript(text) {
+        setTranscript(text)
+        sessionStorage.setItem(draftKey,text)
+    }
     const [liveText, setLiveText] = useState('')
     const [recentNotes, setRecentNotes] = useState([])
     const [autoSchedulesInfo, setAutoSchedulesInfo] = useState(null)
@@ -29,13 +41,15 @@ export default function Home() {
     const attempt = useRef(0)
     const frameStatusRef = useRef(0)  // 0=first, 1=middle, 2=last
     const sendTimerRef = useRef(null)
-    const audioQueueRef = useRef([])  // base64 音频队列
+    const audioQueueRef = useRef(null)
     const reminderTimer = useRef(null)
     const notifReadyRef = useRef(false)
 
     useEffect(() => { loadRecent() }, [])
 
     const releaseCapture = useEffectEvent(() => {
+        clearTimeout(quickTimer.current)
+        clearTimeout(closeTimer.current)
         clearTimeout(pressTimer.current)
         if (!wsRef.current && !sendTimerRef.current) {
             ++attempt.current
@@ -261,12 +275,14 @@ export default function Home() {
         if (wsRef.current) return
         const run = ++attempt.current
         setRecording(true)
-        setTranscript('')
+        ending.current = false
+        failure.current = ''
+        setVoiceError('')
         setAutoSchedulesInfo(null)
         setLiveText('')
         resultRef.current = {}
         frameStatusRef.current = 0
-        audioQueueRef.current = []
+        audioQueueRef.current = frameBuffer()
 
         try {
             // 1. 获取鉴权 URL
@@ -286,7 +302,7 @@ export default function Home() {
                     if (resp.ready) {
                         if (run !== attempt.current) return ws.close()
                         const capture = isNative ? startNativeCapture(ws) : startBrowserCapture(ws)
-                        capture.catch(() => stopRecording('无法打开麦克风'))
+                        capture.catch(() => { if (wsRef.current === ws && run === attempt.current) stopRecording('无法打开麦克风') })
                         return
                     }
                     const parsed = parseIATResult(resp)
@@ -297,6 +313,7 @@ export default function Home() {
                             .map(k => resultRef.current[k])
                             .join('')
                         setLiveText(allText)
+                        sessionStorage.setItem(draftKey, allText)
                     }
                     if (resp.code !== 0) {
                         console.error('讯飞错误:', resp.code, resp.message)
@@ -317,7 +334,7 @@ export default function Home() {
         } catch (err) {
             if (run !== attempt.current) return
             setRecording(false)
-            setTranscript('⚠️ ' + (err.message || '语音识别启动失败'))
+            setVoiceError(err.message || '语音识别启动失败')
         }
     }
 
@@ -327,19 +344,21 @@ export default function Home() {
         if (!VoicePlugin) throw Error('语音插件不可用')
 
         // 监听原生音频数据
-        listenerRef.current = await VoicePlugin.addListener('audioData', (event) => {
-            if (event.data) {
-                audioQueueRef.current.push(event.data) // base64 PCM
+        const listener = await VoicePlugin.addListener('audioData', (event) => {
+            if (event.data && wsRef.current === ws && listenerRef.current === listener) {
+                try { audioQueueRef.current.push(Uint8Array.from(atob(event.data), c => c.charCodeAt(0))) }
+                catch { stopRecording('音频积压或格式错误') }
             }
         })
 
-        if (wsRef.current !== ws || ws.readyState !== WebSocket.OPEN) {
-            await listenerRef.current?.remove()
+        if (ending.current || wsRef.current !== ws || ws.readyState !== WebSocket.OPEN) {
+            await listener.remove()
             return
         }
+        listenerRef.current = listener
         // 启动原生采集
         const result = await VoicePlugin.startCapture()
-        if (wsRef.current !== ws || ws.readyState !== WebSocket.OPEN) { await VoicePlugin.stopCapture(); return }
+        if (ending.current || wsRef.current !== ws || ws.readyState !== WebSocket.OPEN) { await VoicePlugin.stopCapture(); return }
         if (!result.success) {
             throw Error('音频采集失败')
         }
@@ -353,7 +372,7 @@ export default function Home() {
         const stream = await navigator.mediaDevices.getUserMedia({
             audio: { sampleRate: 16000, channelCount: 1, echoCancellation: true, noiseSuppression: true }
         })
-        if (wsRef.current !== ws || ws.readyState !== WebSocket.OPEN) {
+        if (ending.current || wsRef.current !== ws || ws.readyState !== WebSocket.OPEN) {
             stream.getTracks().forEach(track => track.stop())
             return
         }
@@ -370,7 +389,9 @@ export default function Home() {
             const resampled = downsample(inputData, audioContext.sampleRate, 16000)
             const pcm = float32ToInt16(resampled)
             // 转 base64 放入队列
-            audioQueueRef.current.push(arrayBufferToBase64(pcm.buffer))
+            if (processorRef.current !== processor) return
+            try { audioQueueRef.current.push(new Uint8Array(pcm.buffer)) }
+            catch (error) { stopRecording(error.message) }
         }
 
         source.connect(processor)
@@ -381,24 +402,28 @@ export default function Home() {
     }
 
     // ====== 40ms 间隔发送音频 ======
+    function sendNext(ws, final = false) {
+        const bytes = audioQueueRef.current.next(final)
+        if (!bytes) return false
+        sendAudioFrame(ws, arrayBufferToBase64(bytes.buffer), frameStatusRef.current)
+        frameStatusRef.current = 1
+        return true
+    }
     function startSendLoop(ws) {
         sendTimerRef.current = setInterval(() => {
-            if (ws.readyState !== WebSocket.OPEN) {
-                clearInterval(sendTimerRef.current)
-                return
-            }
-            if (audioQueueRef.current.length > 0) {
-                const audioData = audioQueueRef.current.shift()
-                const status = frameStatusRef.current === 0 ? 0 : 1
-                sendAudioFrame(ws, audioData, status)
-                if (frameStatusRef.current === 0) frameStatusRef.current = 1
-            }
+            if (ending.current || wsRef.current !== ws || ws.readyState !== WebSocket.OPEN) return
+            if (ws.bufferedAmount > 64000) return stopRecording('网络拥塞')
+            sendNext(ws)
         }, 40)
     }
 
-    // ====== 停止录音 ======
     function stopRecording(errorMsg) {
+        if (ending.current && wsRef.current?.readyState === WebSocket.OPEN) return
+        ending.current = true
         ++attempt.current
+        clearTimeout(quickTimer.current)
+        clearTimeout(closeTimer.current)
+        if (errorMsg && !failure.current) failure.current = errorMsg
         // 停止发送定时器
         if (sendTimerRef.current) {
             clearInterval(sendTimerRef.current)
@@ -420,14 +445,16 @@ export default function Home() {
         // 发送结束帧
         if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
             const closing = wsRef.current
-            sendAudioFrame(closing, '', 2) // status=2 表示最后一帧
-            setTimeout(() => {
+            while (!failure.current && closing.bufferedAmount < 96000 && sendNext(closing,true)) { /* 排空尾帧 */ }
+            if (failure.current || !frameStatusRef.current) closing.close()
+            else sendAudioFrame(closing, '', 2) // status=2 表示最后一帧
+            closeTimer.current = setTimeout(() => {
                 if (wsRef.current === closing) closing.close()
             }, 3000)
         } else {
             wsRef.current?.close()
             wsRef.current = null
-            finishRecognition(errorMsg)
+            finishRecognition(failure.current)
         }
 
         setPressing(false)
@@ -439,18 +466,18 @@ export default function Home() {
         setRecording(false)
         setPressing(false)
 
-        if (errorMsg) { setTranscript('⚠️ ' + errorMsg); return }
+        if (errorMsg) setVoiceError(errorMsg)
 
         const allText = Object.keys(resultRef.current)
             .sort((a, b) => Number(a) - Number(b))
             .map(k => resultRef.current[k])
             .join('')
 
+        if (errorMsg === '已取消') return
         if (allText.trim()) {
-            setTranscript(allText)
-            saveNote(allText)
+            updateTranscript(allText)
         } else {
-            setTranscript('未识别到语音内容，请重试')
+            if (!errorMsg) setVoiceError('未识别到语音内容，请重试')
         }
     }
 
@@ -471,7 +498,7 @@ export default function Home() {
             stopRecording()
         } else if (!isLongPress.current) {
             doRecognize()
-            setTimeout(() => { if (wsRef.current) stopRecording() }, 10000)
+            quickTimer.current = setTimeout(() => stopRecording(), 10000)
         }
     }
 
@@ -490,26 +517,29 @@ export default function Home() {
             stopRecording()
         } else if (!isLongPress.current) {
             doRecognize()
-            setTimeout(() => { if (wsRef.current) stopRecording() }, 10000)
+            quickTimer.current = setTimeout(() => stopRecording(), 10000)
         }
     }
 
     async function saveNote(content) {
-        if (!content?.trim()) return
+        if (!content?.trim() || saving) return
+        setSaving(true)
+        setVoiceError('')
         try {
             const title = content.substring(0, 20) + (content.length > 20 ? '...' : '')
             const res = await api.post('/notes', { title, content, is_voice: true })
             if (res.code === 200) {
                 setAutoSchedulesInfo(res.data)
+                updateTranscript('')
                 loadRecent()
                 checkReminders()
             } else if (res.message) {
-                setTranscript('⚠️ 保存笔记失败：' + res.message)
+                setVoiceError('⚠️ 保存笔记失败：' + res.message)
             }
         } catch (err) {
             const msg = err?.response?.data?.message || err?.message || '网络错误'
-            setTranscript('⚠️ 保存失败：' + msg)
-        }
+            setVoiceError('⚠️ 保存失败：' + msg)
+        } finally { setSaving(false) }
     }
 
     return (
@@ -527,7 +557,8 @@ export default function Home() {
                 <div className="pulse-ring" style={{ animationDelay: '1.2s' }}></div>
                 <button
                     className={`voice-btn ${recording ? 'recording' : ''} ${pressing ? 'pressing' : ''}`}
-                    disabled={!canUse('voice')}
+                    aria-label="录音" disabled={!canUse('voice') || saving || !!transcript}
+                    onTouchCancel={() => { clearTimeout(pressTimer.current); touchRef.current = false; stopRecording('录音中断') }}
                     onTouchStart={handleTouchStart}
                     onTouchEnd={handleTouchEnd}
                     onMouseDown={handleMouseDown}
@@ -562,6 +593,7 @@ export default function Home() {
                 </>
             )}
 
+            {voiceError && <p role="alert">{voiceError}</p>}
             {transcript && !recording && (
                 <div style={{
                     marginTop: 16, padding: 14, background: 'rgba(255,255,255,0.75)',
@@ -571,7 +603,9 @@ export default function Home() {
                     boxShadow: '0 4px 16px rgba(180,140,120,0.1)'
                 }}>
                     <div style={{ fontSize: 12, color: '#9b7dbd', fontWeight: 600, marginBottom: 6 }}>🎤 语音识别结果</div>
-                    {transcript}
+                    <textarea className="form-input" aria-label="核对转写" value={transcript} disabled={saving} onChange={e=>updateTranscript(e.target.value)}/>
+                    <button className="btn btn-primary" disabled={saving} onClick={()=>saveNote(transcript)}>确认保存笔记</button>
+                    <button className="btn btn-outline" disabled={saving} onClick={()=>updateTranscript('')}>放弃转写</button>
                 </div>
             )}
 
