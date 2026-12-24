@@ -6,6 +6,10 @@ import App from './App.jsx'
 
 initTheme()
 
+if (import.meta.env.PROD && 'serviceWorker' in navigator && !window.Capacitor?.isNativePlatform?.()) {
+  navigator.serviceWorker.register('/sw.js').catch(() => { /* 缓存不可用时仍可在线编辑 */ })
+}
+
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <App />

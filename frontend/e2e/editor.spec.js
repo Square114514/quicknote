@@ -79,3 +79,33 @@ test('模拟提取，取消不写入，确认可追溯并可撤销', async ({pag
   await page.locator('.note-content-area').fill('已手动更新')
   await expect(page.getByText('原文已改变，无法直接应用')).toBeVisible()
 })
+
+test('完全离线刷新编辑器，只缓存公开外壳，联网后提交', async ({page,context,request}) => {
+  const response = await request.post('/api/auth/register', { data: { username:crypto.randomUUID(),password:crypto.randomUUID() } })
+  const {data} = await response.json()
+  const headers = { Authorization:'Bearer ' + data.token }
+  const created = await request.post('/api/notes',{headers,data:{title:'离线测试',content:'初稿'}})
+  const id = (await created.json()).data.id
+  await page.addInitScript(session => {
+    localStorage.setItem('token',session.token)
+    localStorage.setItem('user',JSON.stringify(session.user))
+  },data)
+  await page.goto('/#/notes/'+id)
+  const text = page.locator('.note-content-area')
+  await expect(text).toHaveValue('初稿')
+  await page.evaluate(async()=>{await navigator.serviceWorker.ready})
+  await page.waitForFunction(()=>!!navigator.serviceWorker.controller)
+  await context.setOffline(true)
+  await text.fill('离线输入')
+  await expect(page.getByText('离线待同步')).toBeVisible()
+  await page.reload()
+  await expect(text).toHaveValue('离线输入')
+  const urls = await page.evaluate(async()=>{
+    const keys = await caches.keys()
+    return (await Promise.all(keys.map(async key=>(await caches.open(key)).keys()))).flat().map(r=>r.url)
+  })
+  expect(urls.some(url=>url.includes('/api/'))).toBe(false)
+  await context.setOffline(false)
+  await expect(page.locator('.note-save-status')).toHaveText('已保存')
+  expect((await (await request.get('/api/notes/'+id,{headers})).json()).data.content).toBe('离线输入')
+})
