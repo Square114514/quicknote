@@ -1,6 +1,6 @@
 import { useState, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
-import api, { getUser } from '../api'
+import api, { canUse } from '../api'
 
 // 思维导图渲染组件
 function MindMapView({ data, level = 0 }) {
@@ -79,68 +79,8 @@ function KnowledgeGraphView({ data }) {
     )
 }
 
-// 会员升级弹窗
-function UpgradeModal({ show, onClose }) {
-    const navigate = useNavigate()
-    if (!show) return null
-
-    return (
-        <div style={{
-            position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-            background: 'var(--modal-overlay)', backdropFilter: 'blur(8px)',
-            WebkitBackdropFilter: 'blur(8px)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            zIndex: 9999, padding: 20
-        }} onClick={onClose}>
-            <div onClick={e => e.stopPropagation()} style={{
-                background: 'var(--bg-card)', borderRadius: 20, width: '100%', maxWidth: 340,
-                overflow: 'hidden', boxShadow: '0 20px 60px rgba(0,0,0,0.2)',
-                animation: 'modalIn 0.3s ease'
-            }}>
-                <div style={{
-                    background: 'linear-gradient(135deg, #6C63FF, #00D2FF)',
-                    padding: '32px 24px', textAlign: 'center'
-                }}>
-                    <div style={{ fontSize: 48, marginBottom: 8 }}>🔒</div>
-                    <div style={{ fontSize: 20, fontWeight: 700, color: '#fff' }}>免费次数已用完</div>
-                    <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.85)', marginTop: 8, lineHeight: 1.6 }}>
-                        普通用户最多使用 5 次 AI 功能<br />
-                        开通高级会员，享受无限次使用
-                    </div>
-                </div>
-                <div style={{ padding: '24px' }}>
-                    <div style={{ marginBottom: 16, textAlign: 'center' }}>
-                        {['✨ 智能摘要', '🏷️ 智能分类', '📋 提取待办', '📅 日程规划', '🧠 思维导图', '🔗 知识图谱'].map((item, i) => (
-                            <span key={i} style={{
-                                display: 'inline-block', padding: '4px 10px', margin: 3,
-                                borderRadius: 16, fontSize: 12, fontWeight: 500,
-                                background: 'var(--tag-badge-bg)', color: 'var(--primary)'
-                            }}>{item}</span>
-                        ))}
-                    </div>
-                    <button onClick={() => { onClose(); navigate('/profile'); }} style={{
-                        width: '100%', padding: '14px 0', borderRadius: 14, border: 'none',
-                        background: 'linear-gradient(135deg, #f59e0b, #eab308)',
-                        color: '#fff', fontSize: 15, fontWeight: 700,
-                        cursor: 'pointer', fontFamily: 'inherit',
-                        boxShadow: '0 6px 20px rgba(245,158,11,0.35)'
-                    }}>
-                        👑 去开通会员
-                    </button>
-                    <button onClick={onClose} style={{
-                        width: '100%', padding: '10px 0', marginTop: 8, border: 'none',
-                        background: 'transparent', color: 'var(--text-muted)', fontSize: 13,
-                        cursor: 'pointer', fontFamily: 'inherit'
-                    }}>
-                        稍后再说
-                    </button>
-                </div>
-            </div>
-        </div>
-    )
-}
-
 export default function AI() {
+    const navigate = useNavigate()
     const [input, setInput] = useState('')
     const [result, setResult] = useState('')
     const [loading, setLoading] = useState(false)
@@ -149,13 +89,12 @@ export default function AI() {
     const [uploading, setUploading] = useState(false)
     const [mindmapData, setMindmapData] = useState(null)
     const [graphData, setGraphData] = useState(null)
-    const [showUpgrade, setShowUpgrade] = useState(false)
     const fileInputRef = useRef(null)
 
     const actions = [
         { key: 'summarize', icon: '✨', title: '智能摘要', desc: 'AI 生成精准摘要', color: '#6C63FF' },
         { key: 'classify', icon: '🏷️', title: '智能分类', desc: '语义自动识别类别', color: '#10b981' },
-        { key: 'todos', icon: '📋', title: '提取待办', desc: '提取待办生成日程', color: '#f59e0b' },
+        { key: 'todos', icon: '📋', title: '提取待办', desc: '提取待办建议', color: '#f59e0b' },
         { key: 'plan', icon: '📅', title: '日程规划', desc: '多场景智能规划', color: '#8b5cf6' },
         { key: 'mindmap', icon: '🧠', title: '思维导图', desc: '一键生成思维导图', color: '#ec4899' },
         { key: 'knowledge', icon: '🔗', title: '知识图谱', desc: '分析笔记间关联', color: '#0ea5e9' },
@@ -181,7 +120,7 @@ export default function AI() {
                 } else {
                     alert(res.message || '文件上传失败')
                 }
-            } catch { alert('文件上传失败') }
+            } catch (error) { alert(error.message) }
             setUploading(false)
         }
         reader.onerror = () => { alert('文件读取失败'); setUploading(false) }
@@ -201,44 +140,33 @@ export default function AI() {
             if (action === 'summarize') {
                 res = await api.post('/ai/summarize', { content: input })
                 if (res.code === 200) setResult(res.data.summary)
-                else if (res.code === 403 && res.data?.needUpgrade) { setShowUpgrade(true); setLoading(false); return }
                 else setResult('❌ ' + res.message)
             } else if (action === 'classify') {
                 res = await api.post('/ai/classify', { content: input })
                 if (res.code === 200) setResult(`📂 分类结果：${res.data.category}`)
-                else if (res.code === 403 && res.data?.needUpgrade) { setShowUpgrade(true); setLoading(false); return }
                 else setResult('❌ ' + res.message)
             } else if (action === 'todos') {
                 res = await api.post('/ai/extract-todos', { content: input })
-                if (res.code === 403 && res.data?.needUpgrade) { setShowUpgrade(true); setLoading(false); return }
                 if (res.code === 200) {
                     const todos = res.data.todos
                     if (todos.length > 0) {
-                        for (const todo of todos) {
-                            await api.post('/schedules', { title: todo.title, start_time: todo.start_time, source: 'ai_extract' })
-                        }
-                        setResult(`✅ 已提取 ${todos.length} 个待办并同步到日程：\n\n${todos.map(t =>
+                        setResult(`✅ 已提取 ${todos.length} 个待办（尚未写入日程）：\n\n${todos.map(t =>
                             `• ${t.title}${t.scene ? ` [${t.scene}]` : ''}${t.start_time ? ` ⏰${t.start_time}` : ''}`
                         ).join('\n')}`)
                     } else { setResult(res.data.raw || '未识别到待办事项') }
                 } else { setResult('❌ ' + res.message) }
             } else if (action === 'plan') {
                 res = await api.post('/ai/plan-schedule', { content: input })
-                if (res.code === 403 && res.data?.needUpgrade) { setShowUpgrade(true); setLoading(false); return }
                 if (res.code === 200) {
                     const plans = res.data.plans
                     if (plans.length > 0) {
-                        for (const p of plans) {
-                            await api.post('/schedules', { title: `${p.title}`, start_time: p.start_time, source: 'ai_extract' })
-                        }
-                        setResult(`📅 已规划 ${plans.length} 项日程并同步：\n\n${plans.map(p =>
+                        setResult(`📅 已规划 ${plans.length} 项日程（尚未写入）：\n\n${plans.map(p =>
                             `${p.priority === '高' ? '🔴' : p.priority === '中' ? '🟡' : '🟢'} ${p.title}\n   ⏰ ${p.start_time || '待定'} · ${p.duration || ''} · ${p.scene || ''}`
                         ).join('\n\n')}`)
                     } else { setResult(res.data.raw || '未能生成日程规划') }
                 } else { setResult('❌ ' + res.message) }
             } else if (action === 'mindmap') {
                 res = await api.post('/ai/mindmap', { content: input })
-                if (res.code === 403 && res.data?.needUpgrade) { setShowUpgrade(true); setLoading(false); return }
                 if (res.code === 200 && res.data.mindmap) {
                     setMindmapData(res.data.mindmap)
                     setResult('✅ 思维导图生成成功')
@@ -247,7 +175,6 @@ export default function AI() {
                 }
             } else if (action === 'knowledge') {
                 res = await api.post('/ai/knowledge-graph')
-                if (res.code === 403 && res.data?.needUpgrade) { setShowUpgrade(true); setLoading(false); return }
                 if (res.code === 200 && res.data.graph) {
                     setGraphData(res.data.graph)
                     setResult(`✅ 知识图谱已生成（${res.data.graph.nodes?.length || 0} 个节点，${res.data.graph.edges?.length || 0} 条关系）`)
@@ -255,8 +182,8 @@ export default function AI() {
                     setResult(res.message || '❌ 生成失败')
                 }
             }
-        } catch {
-            setResult('❌ 请求失败，请检查 AI 配置')
+        } catch (error) {
+            setResult('❌ ' + error.message)
         }
         setLoading(false)
     }
@@ -265,6 +192,7 @@ export default function AI() {
         <div className="ai-page">
             <div className="page-header-bar">
                 <h1 className="page-title-text">AI 智能助手</h1>
+                {!canUse('ai') && <span>未获 AI 授权</span>}
             </div>
 
             {/* 文件上传 + 文本输入 */}
@@ -272,13 +200,13 @@ export default function AI() {
                 background: 'var(--bg-card)', borderRadius: 16, padding: 16, marginBottom: 16,
                 border: '1px solid var(--border-color)', textAlign: 'left'
             }}>
-                <div onClick={() => fileInputRef.current?.click()} style={{
+                <div onClick={() => canUse('ai') && canUse('upload') ? fileInputRef.current?.click() : alert('需要 AI 和上传权限')} style={{
                     border: '2px dashed var(--summary-border-color)', borderRadius: 14, padding: '16px 12px',
                     textAlign: 'center', cursor: 'pointer',
                     background: 'var(--summary-gradient)', marginBottom: 12,
                     overflow: 'hidden'
                 }}>
-                    <input ref={fileInputRef} type="file" accept=".pdf,.docx,.doc,.txt"
+                    <input ref={fileInputRef} type="file" accept=".pdf,.docx,.txt"
                         onChange={handleFileUpload} style={{ display: 'none' }} />
                     {uploading ? (
                         <div><div className="spinner" style={{ margin: '0 auto 8px', width: 24, height: 24 }} /><div style={{ fontSize: 13, color: 'var(--primary)' }}>解析中...</div></div>
@@ -309,7 +237,7 @@ export default function AI() {
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
                     {actions.map(a => (
-                        <button key={a.key} onClick={() => !loading && executeAction(a.key)} disabled={loading}
+                        <button key={a.key} onClick={() => !loading && executeAction(a.key)} disabled={loading || !canUse('ai')}
                             style={{
                                 background: 'var(--bg-card)', border: `1px solid ${activeAction === a.key ? a.color : 'var(--border-color)'}`,
                                 borderRadius: 12, padding: '12px 6px', cursor: loading ? 'wait' : 'pointer',
@@ -379,11 +307,11 @@ export default function AI() {
                                 activeAction === 'todos' ? '📋 提取结果' : '📅 日程规划'}
                     </div>
                     <div className="ai-result-content">{result}</div>
+                    {['todos','plan'].includes(activeAction) && <button className="btn btn-outline" onClick={() => navigate('/schedule')}>手动管理日程</button>}
                 </div>
             )}
 
-            {/* 会员升级弹窗 */}
-            <UpgradeModal show={showUpgrade} onClose={() => setShowUpgrade(false)} />
+
         </div>
     )
 }

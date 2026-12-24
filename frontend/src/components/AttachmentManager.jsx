@@ -1,12 +1,14 @@
+import { formatFileSize } from '../utils/fileSize'
+import PrivateFile from './PrivateFile'
 /**
  * 附件管理组件 - 文件/图片插入笔记
  * 支持：拍照、图片上传、PDF/Word/Excel等文件上传、预览、下载
  * 
  * 优化：集成 FilePreview 画廊、音视频播放、错误提示自动消失、
- *       ESC/方向键操作、上传取消、query token 音视频认证
+ *       ESC/方向键操作、上传取消、短期凭证 音视频认证
  */
-import { useState, useRef, useEffect, useCallback, useMemo } from 'react'
-import api, { getToken } from '../api'
+import { useState, useRef, useEffect, useEffectEvent, useMemo } from 'react'
+import api, { getToken, canUse } from '../api'
 import { ImageGallery } from './FilePreview'
 
 // 文件图标映射
@@ -19,21 +21,6 @@ const FILE_ICONS = {
 const CATEGORY_NAMES = {
     image: '图片', pdf: 'PDF', word: 'Word', excel: 'Excel',
     ppt: 'PPT', text: '文本', audio: '音频', video: '视频', other: '其他'
-}
-
-// 格式化文件大小（提取为公共函数）
-export function formatFileSize(bytes) {
-    if (!bytes || bytes === 0) return '0 B'
-    const units = ['B', 'KB', 'MB', 'GB']
-    const i = Math.floor(Math.log(bytes) / Math.log(1024))
-    return (bytes / Math.pow(1024, i)).toFixed(i > 0 ? 1 : 0) + ' ' + units[i]
-}
-
-// 获取带认证的文件URL
-function getAuthenticatedFileURL(attachmentId) {
-    const token = getToken()
-    const baseURL = api.defaults.baseURL.replace('/api', '')
-    return `${baseURL}/api/attachments/file/${attachmentId}${token ? `?token=${token}` : ''}`
 }
 
 // 图片预览弹窗
@@ -57,7 +44,7 @@ function ImagePreviewModal({ src, onClose }) {
                 zIndex: 10000, padding: 20
             }}
         >
-            <img src={src} alt="预览"
+            <PrivateFile id={src} alt="预览"
                 style={{
                     maxWidth: '95%', maxHeight: '95%', borderRadius: 8,
                     boxShadow: '0 10px 40px rgba(0,0,0,0.5)'
@@ -81,8 +68,6 @@ function AttachmentCard({ attachment, onDelete, onPreview, onDownload }) {
     const isImage = attachment.category === 'image'
     const isAudio = attachment.category === 'audio'
     const isVideo = attachment.category === 'video'
-    const baseURL = api.defaults.baseURL.replace('/api', '')
-    const token = getToken()
 
     return (
         <div style={{
@@ -101,20 +86,20 @@ function AttachmentCard({ attachment, onDelete, onPreview, onDownload }) {
                 }}
             >
                 {isImage && attachment.thumbnail_path ? (
-                    <img src={`${baseURL}/api/attachments/thumbnail/${attachment.id}`}
+                    <PrivateFile thumbnail id={attachment.id}
                         alt={attachment.original_name}
                         style={{ width: '100%', height: 100, objectFit: 'cover' }}
                     />
                 ) : isAudio ? (
                     <div style={{ padding: '8px 10px', width: '100%' }}>
-                        <audio controls style={{ width: '100%', height: 36 }}
-                            src={getAuthenticatedFileURL(attachment.id)}
+                        <PrivateFile as="audio" controls style={{ width: '100%', height: 36 }}
+                            id={attachment.id}
                             onClick={e => e.stopPropagation()}
                         />
                     </div>
                 ) : isVideo ? (
-                    <video controls style={{ width: '100%', maxHeight: 150 }}
-                        src={getAuthenticatedFileURL(attachment.id)}
+                    <PrivateFile as="video" controls style={{ width: '100%', maxHeight: 150 }}
+                        id={attachment.id}
                         onClick={e => e.stopPropagation()}
                     />
                 ) : (
@@ -229,9 +214,20 @@ export default function AttachmentManager({ noteId, onAttachmentsChange }) {
     const xhrRef = useRef(null)
     const errorTimerRef = useRef(null)
 
+    const notifyLoaded = useEffectEvent(list => onAttachmentsChange?.(list))
     // 加载附件列表
     useEffect(() => {
-        if (noteId) loadAttachments()
+        if (!noteId) return
+        const controller = new AbortController()
+        api.get(`/attachments/note/${noteId}`, { signal: controller.signal }).then(res => {
+            if (controller.signal.aborted) return
+            if (res.code !== 200) return setError(res.message)
+            setAttachments(res.data || [])
+            notifyLoaded(res.data || [])
+        }).catch(() => {
+            if (!controller.signal.aborted) setError('加载附件失败')
+        })
+        return () => controller.abort()
     }, [noteId])
 
     // 错误提示3秒后自动消失
@@ -245,18 +241,6 @@ export default function AttachmentManager({ noteId, onAttachmentsChange }) {
 
     // 图片列表（useMemo缓存）
     const imageAttachments = useMemo(() => attachments.filter(a => a.category === 'image'), [attachments])
-
-    async function loadAttachments() {
-        try {
-            const res = await api.get(`/attachments/note/${noteId}`)
-            if (res.code === 200) {
-                setAttachments(res.data || [])
-                onAttachmentsChange?.(res.data || [])
-            }
-        } catch (e) {
-            console.error('加载附件失败:', e)
-        }
-    }
 
     // 通用上传处理
     async function handleUpload(files) {
@@ -337,7 +321,7 @@ export default function AttachmentManager({ noteId, onAttachmentsChange }) {
             setGalleryOpen(true)
         } else {
             // 单张图片用简单预览
-            setPreviewImage(getAuthenticatedFileURL(attachment.id))
+            setPreviewImage(attachment.id)
         }
     }
 
@@ -408,14 +392,14 @@ export default function AttachmentManager({ noteId, onAttachmentsChange }) {
                 附件 {attachments.length > 0 && `(${attachments.length})`}
             </div>
 
-            {/* 上传按钮组 */}
+            {!canUse('upload') && <p>未开通上传，已有附件仍可使用</p>}
             <div style={{
                 display: 'flex', gap: 10, marginBottom: 14,
                 overflowX: 'auto', paddingBottom: 4
             }}>
-                <UploadButton icon="📷" label="拍照" onClick={() => cameraInputRef.current?.click()} disabled={uploading} />
-                <UploadButton icon="🖼️" label="图片" onClick={() => imageInputRef.current?.click()} disabled={uploading} />
-                <UploadButton icon="📄" label="文件" onClick={() => fileInputRef.current?.click()} disabled={uploading} />
+                <UploadButton icon="📷" label="拍照" onClick={() => cameraInputRef.current?.click()} disabled={uploading || !canUse('upload')} />
+                <UploadButton icon="🖼️" label="图片" onClick={() => imageInputRef.current?.click()} disabled={uploading || !canUse('upload')} />
+                <UploadButton icon="📄" label="文件" onClick={() => fileInputRef.current?.click()} disabled={uploading || !canUse('upload')} />
             </div>
 
             {/* 隐藏的文件输入 */}

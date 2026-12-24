@@ -1,11 +1,11 @@
+import PrivateFile from './PrivateFile'
 /**
  * 文件预览组件 - 支持图片画廊、音视频播放
  * 
- * 优化：支持 startIndex、ESC/方向键操作、query token 认证
+ * 优化：支持 startIndex、ESC/方向键操作、短期凭证 认证
  */
 import { useState, useEffect, useCallback } from 'react'
-import api, { getToken } from '../api'
-import { formatFileSize } from './AttachmentManager'
+import { formatFileSize } from '../utils/fileSize'
 
 // 文件图标映射
 const FILE_ICONS = {
@@ -13,22 +13,13 @@ const FILE_ICONS = {
     ppt: '📽️', text: '📃', audio: '🎵', video: '🎬', other: '📎'
 }
 
-// 获取带认证的文件URL
-function getAuthenticatedFileURL(attachmentId) {
-    const token = getToken()
-    const baseURL = api.defaults.baseURL.replace('/api', '')
-    return `${baseURL}/api/attachments/file/${attachmentId}${token ? `?token=${token}` : ''}`
-}
 
 // 图片画廊组件
 export function ImageGallery({ attachments, startIndex = 0, onClose }) {
-    const [currentIndex, setCurrentIndex] = useState(startIndex)
+    const [selectedIndex, setCurrentIndex] = useState(startIndex)
     const images = attachments.filter(a => a.category === 'image')
 
-    // 修正越界索引
-    useEffect(() => {
-        if (currentIndex >= images.length) setCurrentIndex(Math.max(0, images.length - 1))
-    }, [images.length, currentIndex])
+    const currentIndex = Math.max(0, Math.min(selectedIndex, images.length - 1))
 
     // 键盘操作
     const handleKeyDown = useCallback((e) => {
@@ -76,7 +67,7 @@ export function ImageGallery({ attachments, startIndex = 0, onClose }) {
             )}
 
             {/* 主图片 */}
-            <img src={getAuthenticatedFileURL(currentImage.id)}
+            <PrivateFile id={currentImage.id}
                 alt={currentImage.original_name}
                 onClick={e => e.stopPropagation()}
                 style={{ maxWidth: '90%', maxHeight: '80%', objectFit: 'contain', borderRadius: 8 }}
@@ -127,7 +118,7 @@ export function ImageGallery({ attachments, startIndex = 0, onClose }) {
                                 opacity: idx === currentIndex ? 1 : 0.6, cursor: 'pointer', flexShrink: 0
                             }}
                         >
-                            <img src={getAuthenticatedFileURL(img.id)} alt=""
+                            <PrivateFile id={img.id} alt=""
                                 style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                             />
                         </div>
@@ -158,7 +149,7 @@ export function InlineImageGrid({ attachments, onImageClick }) {
                         overflow: 'hidden', cursor: 'pointer', position: 'relative', background: '#f3f4f6'
                     }}
                 >
-                    <img src={getAuthenticatedFileURL(img.id)} alt={img.original_name}
+                    <PrivateFile id={img.id} alt={img.original_name}
                         style={{
                             width: '100%', height: images.length === 1 ? 'auto' : '100%',
                             maxHeight: images.length === 1 ? 300 : undefined, objectFit: 'cover'
@@ -209,7 +200,7 @@ export function FileList({ attachments, onDownload }) {
     )
 }
 
-// 音频播放组件（query token认证）
+// 音频播放组件（短期凭证认证）
 export function AudioPlayer({ attachment }) {
     return (
         <div style={{ padding: '12px 14px', background: 'var(--bg-secondary)', borderRadius: 12, marginTop: 8 }}>
@@ -220,22 +211,22 @@ export function AudioPlayer({ attachment }) {
                     overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'
                 }}>{attachment.original_name}</span>
             </div>
-            <audio controls style={{ width: '100%', height: 36 }}
-                src={getAuthenticatedFileURL(attachment.id)}
+            <PrivateFile as="audio" controls style={{ width: '100%', height: 36 }}
+                id={attachment.id}
             />
         </div>
     )
 }
 
-// 视频播放组件（query token认证）
+// 视频播放组件（短期凭证认证）
 export function VideoPlayer({ attachment }) {
     return (
         <div style={{ borderRadius: 12, overflow: 'hidden', marginTop: 8, background: '#000' }}>
-            <video controls style={{ width: '100%', maxHeight: 300 }}
-                src={getAuthenticatedFileURL(attachment.id)}
+            <PrivateFile as="video" controls style={{ width: '100%', maxHeight: 300 }}
+                id={attachment.id}
             >
                 您的浏览器不支持视频播放
-            </video>
+            </PrivateFile>
             <div style={{
                 padding: '8px 12px', background: 'var(--bg-secondary)',
                 fontSize: 12, color: 'var(--text-secondary)'

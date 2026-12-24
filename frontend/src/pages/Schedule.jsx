@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo } from 'react'
+import { useState, useEffect, useEffectEvent, useRef, useMemo } from 'react'
 import api from '../api'
 import ShareModal from '../components/ShareModal'
 import {
@@ -10,8 +10,7 @@ import {
     toInputDateTime,
 } from '../utils/scheduleUtils'
 
-let Capacitor = null
-try { Capacitor = window.Capacitor } catch { }
+const Capacitor = window.Capacitor
 const isNative = Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform()
 
 export default function Schedule() {
@@ -27,8 +26,6 @@ export default function Schedule() {
     const [newRepeatType, setNewRepeatType] = useState('none')
     const [newWeekdays, setNewWeekdays] = useState([])
     const [creating, setCreating] = useState(false)
-    const [reminders, setReminders] = useState([])
-    const [showReminders, setShowReminders] = useState(true)
     const reminderTimer = useRef(null)
     const notifReadyRef = useRef(false)
 
@@ -41,12 +38,13 @@ export default function Schedule() {
     const [editRepeatWeekday, setEditRepeatWeekday] = useState('')
     const [shareSchedule, setShareSchedule] = useState(null)
 
+    const pollReminders = useEffectEvent(() => checkReminders())
     useEffect(() => {
         loadSchedules()
-        checkReminders()
+        pollReminders()
         initLocalNotifications()
         // 每5分钟检查一次提醒
-        reminderTimer.current = setInterval(checkReminders, 5 * 60 * 1000)
+        reminderTimer.current = setInterval(pollReminders, 5 * 60 * 1000)
         return () => clearInterval(reminderTimer.current)
     }, [])
 
@@ -66,7 +64,7 @@ export default function Schedule() {
         try {
             const res = await api.get('/schedules')
             if (res.code === 200) setSchedules(res.data)
-        } catch { }
+        } catch { /* 保留当前状态 */ }
     }
 
     async function checkReminders() {
@@ -74,12 +72,11 @@ export default function Schedule() {
             const res = await api.get('/ai/reminders')
             if (res.code === 200) {
                 const list = Array.isArray(res.data) ? res.data : []
-                setReminders(list)
                 // 原生端：尽量预约本地通知（插件不存在则自动降级为仅页面横幅）
                 tryScheduleLocalNotifications(list)
                 processTriggeredReminders(list)
             }
-        } catch { }
+        } catch { /* 保留当前状态 */ }
     }
 
     async function processTriggeredReminders(list) {
@@ -103,7 +100,7 @@ export default function Schedule() {
             try {
                 await api.put(`/schedules/${item.id}`, { remind_at: nextAt })
                 nextCache[item.id] = marker
-            } catch { }
+            } catch { /* 保留当前状态 */ }
         }
         setRollForwardMap(nextCache)
     }
@@ -160,7 +157,7 @@ export default function Schedule() {
     }
 
     function setRollForwardMap(map) {
-        try { localStorage.setItem('rollforward_map', JSON.stringify(map || {})) } catch { }
+        try { localStorage.setItem('rollforward_map', JSON.stringify(map || {})) } catch { /* 保留当前状态 */ }
     }
 
     function calcNextRemindAt(schedule) {
@@ -192,7 +189,7 @@ export default function Schedule() {
     }
 
     function saveScheduledMap(map) {
-        try { localStorage.setItem('scheduled_local_notifs', JSON.stringify(map || {})) } catch { }
+        try { localStorage.setItem('scheduled_local_notifs', JSON.stringify(map || {})) } catch { /* 保留当前状态 */ }
     }
 
     async function tryScheduleLocalNotifications(list) {
@@ -228,7 +225,7 @@ export default function Schedule() {
         try {
             await LocalNotifications.schedule({ notifications: notifs })
             saveScheduledMap(scheduled)
-        } catch { }
+        } catch { /* 保留当前状态 */ }
     }
 
     async function createSchedule() {
@@ -258,14 +255,14 @@ export default function Schedule() {
             await api.put(`/schedules/${s.id}`, { status: s.status === 'done' ? 'pending' : 'done' })
             loadSchedules()
             checkReminders()
-        } catch { }
+        } catch { /* 保留当前状态 */ }
     }
 
     async function deleteSchedule(id) {
         try {
             await api.delete(`/schedules/${id}`)
             loadSchedules()
-        } catch { }
+        } catch { /* 保留当前状态 */ }
     }
 
     // 打开编辑弹窗
@@ -301,7 +298,7 @@ export default function Schedule() {
             setEditRepeatType('none')
             setEditRepeatWeekday('')
             loadSchedules()
-        } catch { }
+        } catch { /* 保留当前状态 */ }
     }
 
     // 跳转到今天
@@ -311,18 +308,6 @@ export default function Schedule() {
         setSelectedDate(today)
     }
 
-    function getTimeRemaining(startTime) {
-        if (!startTime) return '即将开始'
-        const now = new Date()
-        const target = new Date(startTime)
-        if (Number.isNaN(target.getTime())) return '即将开始'
-        const diff = target - now
-        if (diff < 0) return '已开始'
-        const hours = Math.floor(diff / 3600000)
-        const mins = Math.floor((diff % 3600000) / 60000)
-        if (hours > 0) return `${hours}小时${mins}分钟后`
-        return `${mins}分钟后`
-    }
 
     // 日历
     const year = currentMonth.getFullYear()

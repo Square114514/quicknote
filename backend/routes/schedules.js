@@ -37,7 +37,7 @@ router.get('/', (req, res) => {
         const schedules = db.prepare(sql).all(...params);
         res.json({ code: 200, data: schedules });
     } catch (e) {
-        res.json({ code: 500, message: e.message });
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 
@@ -66,7 +66,7 @@ router.post('/', (req, res) => {
         const schedule = db.prepare('SELECT * FROM schedules WHERE id = ?').get(result.lastInsertRowid);
         res.json({ code: 200, message: '创建成功', data: schedule });
     } catch (e) {
-        res.json({ code: 500, message: e.message });
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 
@@ -120,7 +120,7 @@ router.post('/batch', (req, res) => {
             data: { created, count: created.length },
         });
     } catch (e) {
-        res.json({ code: 400, message: e.message });
+        res.json({ code: 400, message: '处理失败' });
     }
 });
 
@@ -152,7 +152,7 @@ router.put('/:id', (req, res) => {
         const updated = db.prepare('SELECT * FROM schedules WHERE id = ?').get(req.params.id);
         res.json({ code: 200, message: '更新成功', data: updated });
     } catch (e) {
-        res.json({ code: 500, message: e.message });
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 
@@ -164,7 +164,7 @@ router.delete('/:id', (req, res) => {
         db.prepare('DELETE FROM schedules WHERE id = ?').run(req.params.id);
         res.json({ code: 200, message: '删除成功' });
     } catch (e) {
-        res.json({ code: 500, message: e.message });
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 

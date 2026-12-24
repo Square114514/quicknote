@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseShareCode } from './shareUtils'
+import { parseShareCode, qrCodeImageUrl } from './shareUtils'
 
 describe('parseShareCode', () => {
   it('parses hash share URL', () => {
@@ -18,4 +18,8 @@ describe('parseShareCode', () => {
     expect(parseShareCode('')).toBe(null)
     expect(parseShareCode('too-short')).toBe(null)
   })
+})
+
+it('generates QR data locally without a network URL', () => {
+  expect(qrCodeImageUrl('https://example.test/#/share?code=ABC12XYZ')).toMatch(/^data:image\/gif;base64,/)
 })

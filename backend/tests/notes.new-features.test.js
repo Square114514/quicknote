@@ -1,3 +1,4 @@
+process.env.NODE_ENV = 'test';
 /**
  * 笔记新功能测试：回收站、版本历史、置顶排序
  *
@@ -26,7 +27,7 @@ function buildApp() {
 }
 
 function authHeader(userId, role = 'user') {
-  const token = jwt.sign({ id: userId, role }, JWT_SECRET);
+  const token = jwt.sign({ v: 0, id: userId, role }, JWT_SECRET);
   return { Authorization: `Bearer ${token}` };
 }
 

@@ -1,3 +1,4 @@
+process.env.NODE_ENV = 'test';
 /**
  * 附件新功能测试：上传、关联、预览鉴权、安全路径
  *
@@ -19,7 +20,7 @@ const db = require('../db');
 const attachmentsRouter = require('../routes/attachments');
 const { JWT_SECRET } = require('../middleware/auth');
 
-const UPLOAD_DIR = path.resolve(__dirname, '../uploads');
+const UPLOAD_DIR = require('../config').uploads;
 
 function buildApp() {
   const app = express();
@@ -29,7 +30,7 @@ function buildApp() {
 }
 
 function authHeader(userId, role = 'user') {
-  const token = jwt.sign({ id: userId, role }, JWT_SECRET);
+  const token = jwt.sign({ v: 0, id: userId, role }, JWT_SECRET);
   return { Authorization: `Bearer ${token}` };
 }
 
@@ -72,13 +73,13 @@ function cleanupAttachments(userId) {
   const rows = db.prepare('SELECT * FROM attachments WHERE user_id = ?').all(userId);
   for (const row of rows) {
     const rel = (row.file_path || '').replace(/^\/+/, '');
-    const filePath = path.resolve(__dirname, '..', rel);
+    const filePath = path.resolve(path.dirname(UPLOAD_DIR), rel);
     if (filePath.startsWith(UPLOAD_DIR) && fs.existsSync(filePath)) {
       fs.unlinkSync(filePath);
     }
     if (row.thumbnail_path) {
       const thumbRel = row.thumbnail_path.replace(/^\/+/, '');
-      const thumbPath = path.resolve(__dirname, '..', thumbRel);
+      const thumbPath = path.resolve(path.dirname(UPLOAD_DIR), thumbRel);
       if (thumbPath.startsWith(UPLOAD_DIR) && fs.existsSync(thumbPath)) {
         fs.unlinkSync(thumbPath);
       }
@@ -102,6 +103,7 @@ test('Attachments new features', async (t) => {
   const userId = Number(userResult.lastInsertRowid);
   const otherUserId = Number(otherResult.lastInsertRowid);
 
+  db.prepare('UPDATE users SET upload_enabled=1 WHERE id=?').run(userId);
   const app = buildApp();
   const server = createServer(app);
   await new Promise((resolve) => server.listen(0, resolve));
@@ -226,15 +228,17 @@ test('Attachments new features', async (t) => {
     assert.match(uploaded.message, /笔记/);
   });
 
-  await t.test('[黑盒] query token 可访问文件预览', async () => {
+  await t.test('[黑盒] 拒绝 query token，允许认证头下载', async () => {
     cleanupAttachments(userId);
     const uploaded = await uploadTextFile(baseUrl, userId, {}, 'preview-by-token');
     const attachmentId = uploaded.data.id;
-    const token = jwt.sign({ id: userId, role: 'user' }, JWT_SECRET);
+    const token = jwt.sign({ v: 0, id: userId, role: 'user' }, JWT_SECRET);
 
     const res = await fetch(`${baseUrl}/api/attachments/file/${attachmentId}?token=${token}`);
-    assert.equal(res.status, 200);
-    const text = await res.text();
+    assert.equal(res.status, 401);
+    const file = await fetch(`${baseUrl}/api/attachments/file/${attachmentId}`,{headers:authHeader(userId)});
+    assert.match(file.headers.get('content-disposition'),/^attachment/);
+    const text = await file.text();
     assert.equal(text, 'preview-by-token');
   });
 
@@ -247,9 +251,9 @@ test('Attachments new features', async (t) => {
       VALUES (?, NULL, 'evil.txt', 'evil.txt', ?, 10, 'text/plain', 'text')
     `).run(userId, '/uploads/../../../package.json');
     const evilId = result.lastInsertRowid;
-    const token = jwt.sign({ id: userId, role: 'user' }, JWT_SECRET);
+    const token = jwt.sign({ v: 0, id: userId, role: 'user' }, JWT_SECRET);
 
-    const res = await fetch(`${baseUrl}/api/attachments/file/${evilId}?token=${token}`);
+    const res = await fetch(`${baseUrl}/api/attachments/file/${evilId}`,{headers:{Authorization:'Bearer '+token}});
     assert.equal(res.status, 404);
 
     db.prepare('DELETE FROM attachments WHERE id = ?').run(evilId);
@@ -261,7 +265,7 @@ test('Attachments new features', async (t) => {
     const attachmentId = uploaded.data.id;
     const row = db.prepare('SELECT file_path FROM attachments WHERE id = ?').get(attachmentId);
     const rel = row.file_path.replace(/^\/+/, '');
-    const diskPath = path.resolve(__dirname, '..', rel);
+    const diskPath = path.resolve(path.dirname(UPLOAD_DIR), rel);
     assert.ok(fs.existsSync(diskPath));
 
     await requestJson(

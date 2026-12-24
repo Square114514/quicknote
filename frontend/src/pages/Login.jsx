@@ -37,13 +37,15 @@ export default function Login() {
                 setError(res.message)
             }
         } catch (e) {
-            setError('网络错误，请检查服务器地址是否正确')
+            setError(e.message || '网络错误，请检查服务器地址是否正确')
         }
         setLoading(false)
     }
 
     const handleSaveServer = () => {
         const saved = setServerUrl(serverInput)
+        if (!saved) return setError('请填写有效的 HTTPS 服务器地址')
+        setError('')
         setServerInput(saved)
         setServerSaved(true)
         setTimeout(() => setServerSaved(false), 2000)
@@ -83,7 +85,7 @@ export default function Login() {
                         <input
                             className="form-input"
                             style={{ margin: 0, flex: 1, fontSize: 13 }}
-                            placeholder="http://192.168.x.x:3001"
+                            placeholder="https://notes.example.com"
                             value={serverInput}
                             onChange={e => setServerInput(e.target.value)}
                         />
@@ -99,7 +101,7 @@ export default function Login() {
                         >{serverSaved ? '✓' : '保存'}</button>
                     </div>
                     <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 6 }}>
-                        输入电脑局域网 IP，支持自动补全协议和端口
+                        填写 HTTPS 服务地址，不含 /api。Web 端使用当前站点。
                     </div>
                 </div>
             )}
@@ -115,7 +117,7 @@ export default function Login() {
                     </div>
                     <div className="form-group">
                         <label className="form-label">密码</label>
-                        <input className="form-input" type="password" value={password} onChange={e => setPassword(e.target.value)} required placeholder="输入密码" />
+                        <input className="form-input" type="password" value={password} onChange={e => setPassword(e.target.value)} required placeholder={isRegister ? "至少 8 个字符，最多 72 字节" : "输入密码"} />
                     </div>
                     {isRegister && (
                         <div className="form-group">

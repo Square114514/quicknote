@@ -1,0 +1,15 @@
+[Unit]
+Description=QuickNote SQLite and file backup
+
+[Service]
+Type=oneshot
+User=quicknote
+Group=quicknote
+EnvironmentFile=/etc/quicknote/quicknote.env
+ExecStart=/usr/bin/bash /opt/quicknote/current/deploy/scripts/backup.sh
+UMask=0077
+ProtectSystem=strict
+ReadWritePaths=/var/backups/quicknote /var/lib/quicknote
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true

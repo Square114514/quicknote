@@ -11,10 +11,11 @@ router.get('/', (req, res) => {
         const tags = db.prepare('SELECT * FROM tags ORDER BY usage_count DESC').all();
         res.json({ code: 200, data: tags });
     } catch (e) {
-        res.json({ code: 500, message: e.message });
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 
+router.use(require('../middleware/auth').adminMiddleware);
 // 创建标签
 router.post('/', (req, res) => {
     try {
@@ -26,7 +27,7 @@ router.post('/', (req, res) => {
         const tag = db.prepare('SELECT * FROM tags WHERE id = ?').get(result.lastInsertRowid);
         res.json({ code: 200, message: '创建成功', data: tag });
     } catch (e) {
-        res.json({ code: 500, message: e.message });
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 
@@ -40,7 +41,7 @@ router.put('/:id', (req, res) => {
         const updated = db.prepare('SELECT * FROM tags WHERE id = ?').get(req.params.id);
         res.json({ code: 200, message: '更新成功', data: updated });
     } catch (e) {
-        res.json({ code: 500, message: e.message });
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 
@@ -52,7 +53,7 @@ router.delete('/:id', (req, res) => {
         db.prepare('DELETE FROM tags WHERE id = ?').run(req.params.id);
         res.json({ code: 200, message: '删除成功' });
     } catch (e) {
-        res.json({ code: 500, message: e.message });
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 

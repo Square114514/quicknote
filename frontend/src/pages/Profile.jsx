@@ -9,62 +9,33 @@ export default function Profile() {
     const [tags, setTags] = useState([])
     const [noteCount, setNoteCount] = useState(0)
     const [scheduleCount, setScheduleCount] = useState(0)
-    const [aiUsage, setAiUsage] = useState({ used: 0, limit: 5, role: 'user' })
+    const [aiUsage, setAiUsage] = useState(null)
 
-
-    // 充值弹窗
-    const [showUpgradeModal, setShowUpgradeModal] = useState(false)
-    const [upgrading, setUpgrading] = useState(false)
-    const [upgradeMsg, setUpgradeMsg] = useState('')
 
     useEffect(() => {
+        async function loadData() {
+            try {
+                const [notesRes, schedulesRes, tagsRes] = await Promise.all([
+                    api.get('/notes'),
+                    api.get('/schedules'),
+                    api.get('/tags')
+                ])
+                if (notesRes.code === 200) setNoteCount(notesRes.data.length)
+                if (schedulesRes.code === 200) setScheduleCount(schedulesRes.data.length)
+                if (tagsRes.code === 200) setTags(tagsRes.data)
+            } catch { /* 保留初始值 */ }
+        }
+
+        async function loadAIUsage() {
+            try {
+                const res = await api.get('/ai/usage')
+                setAiUsage(res.code === 200 ? res.data : {error:true})
+            } catch { setAiUsage({error:true}) }
+        }
+
         loadData()
         loadAIUsage()
     }, [])
-
-    async function loadData() {
-        try {
-            const [notesRes, schedulesRes, tagsRes] = await Promise.all([
-                api.get('/notes'),
-                api.get('/schedules'),
-                api.get('/tags')
-            ])
-            if (notesRes.code === 200) setNoteCount(notesRes.data.length)
-            if (schedulesRes.code === 200) setScheduleCount(schedulesRes.data.length)
-            if (tagsRes.code === 200) setTags(tagsRes.data)
-        } catch { }
-    }
-
-    async function loadAIUsage() {
-        try {
-            const res = await api.get('/ai/usage')
-            if (res.code === 200) setAiUsage(res.data)
-        } catch { }
-    }
-
-    async function handleUpgrade() {
-        setUpgrading(true)
-        setUpgradeMsg('')
-        try {
-            const res = await api.post('/auth/upgrade')
-            if (res.code === 200 && res.data) {
-                setAuth(res.data.token, res.data.user)
-                updateUser(res.data.user)
-                setUserState(res.data.user)
-                setAiUsage(prev => ({ ...prev, limit: -1, role: 'premium' }))
-                setUpgradeMsg('🎉 充值成功！已升级为高级用户')
-                setTimeout(() => {
-                    setShowUpgradeModal(false)
-                    setUpgradeMsg('')
-                }, 2000)
-            } else {
-                setUpgradeMsg(res.message || '充值失败')
-            }
-        } catch {
-            setUpgradeMsg('❌ 网络错误，请重试')
-        }
-        setUpgrading(false)
-    }
 
     function handleLogout() {
         clearAuth()
@@ -106,14 +77,13 @@ export default function Profile() {
             } else {
                 setEditMsg('❌ ' + (res.message || '修改失败'))
             }
-        } catch {
-            setEditMsg('❌ 网络错误')
+        } catch (error) {
+            setEditMsg(error.message)
         }
         setEditSaving(false)
     }
 
     const roleMap = { user: '普通用户', premium: '高级用户', admin: '管理员' }
-    const isPremium = user?.role === 'premium' || user?.role === 'admin'
 
     return (
         <div className="profile-page">
@@ -144,67 +114,13 @@ export default function Profile() {
                 </div>
             </div>
 
-            {/* 会员状态卡片 */}
-            <div className="profile-section" style={{
-                background: isPremium ? 'var(--profile-card-premium)' : 'var(--profile-card-normal)',
-                border: isPremium ? '1px solid var(--profile-card-border-premium)' : '1px solid var(--profile-card-border-normal)',
-                position: 'relative',
-                overflow: 'hidden'
-            }}>
-                {isPremium && (
-                    <div style={{
-                        position: 'absolute', top: -20, right: -20,
-                        width: 80, height: 80, borderRadius: '50%',
-                        background: 'rgba(245,158,11,0.15)'
-                    }} />
-                )}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
-                    <span style={{ fontSize: 28 }}>{isPremium ? '👑' : '🌟'}</span>
-                    <div>
-                        <div style={{
-                            fontSize: 16, fontWeight: 700,
-                            color: isPremium ? 'var(--profile-premium-title)' : 'var(--profile-normal-title)'
-                        }}>
-                            {isPremium ? '高级会员' : '普通用户'}
-                        </div>
-                        <div style={{
-                            fontSize: 12,
-                            color: isPremium ? 'var(--profile-premium-sub)' : 'var(--profile-normal-sub)',
-                            marginTop: 2
-                        }}>
-                            {isPremium ? '无限次 AI 功能使用' : `AI 功能已使用 ${aiUsage.used}/${aiUsage.limit} 次`}
-                        </div>
-                    </div>
-                </div>
-
-                {!isPremium && (
-                    <>
-                        {/* 进度条 */}
-                        <div style={{
-                            height: 6, borderRadius: 3, background: 'rgba(108,99,255,0.15)',
-                            marginBottom: 12, overflow: 'hidden'
-                        }}>
-                            <div style={{
-                                height: '100%', borderRadius: 3,
-                                background: aiUsage.used >= aiUsage.limit
-                                    ? 'linear-gradient(90deg, #ef4444, #f87171)'
-                                    : 'linear-gradient(90deg, #6C63FF, #00D2FF)',
-                                width: `${Math.min(100, (aiUsage.used / aiUsage.limit) * 100)}%`,
-                                transition: 'width 0.5s ease'
-                            }} />
-                        </div>
-                        <button onClick={() => setShowUpgradeModal(true)} style={{
-                            width: '100%', padding: '12px 0', borderRadius: 12, border: 'none',
-                            background: 'linear-gradient(135deg, #6C63FF, #00D2FF)',
-                            color: '#fff', fontSize: 14, fontWeight: 600,
-                            cursor: 'pointer', fontFamily: 'inherit',
-                            boxShadow: '0 4px 15px rgba(108,99,255,0.3)',
-                            transition: 'all 0.3s ease'
-                        }}>
-                            ✨ 开通高级会员
-                        </button>
-                    </>
-                )}
+            <div className="profile-section">
+                <div className="profile-section-title">功能权限</div>
+                {!aiUsage ? <p>加载中…</p> : aiUsage.error ? <p>权限读取失败</p> : <>
+                <p>AI 助手 · {!aiUsage.ai ? '未授权' : !aiUsage.available ? '暂不可用' : `今日已用 ${aiUsage.used}/${aiUsage.limit} 次`}</p>
+                <p>语音识别 · {!aiUsage.voice ? '未授权' : aiUsage.voiceAvailable ? '已开通' : '暂不可用'}</p>
+                <p>附件上传 · {aiUsage.upload ? '已开通' : '未授权'}</p>
+                </>}
             </div>
 
             <div className="profile-section">
@@ -219,14 +135,14 @@ export default function Profile() {
                         <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 4 }}>日程数</div>
                     </div>
                     <div style={{ textAlign: 'center', padding: 16, background: 'var(--stat-ai-bg)', borderRadius: 12 }}>
-                        <div style={{ fontSize: 28, fontWeight: 700, color: 'var(--warning)' }}>{aiUsage.used}</div>
-                        <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 4 }}>AI 使用</div>
+                        <div style={{ fontSize: 28, fontWeight: 700, color: 'var(--warning)' }}>{aiUsage?.used ?? '—'}</div>
+                        <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 4 }}>今日 AI 使用</div>
                     </div>
                 </div>
             </div>
 
             <div className="profile-section">
-                <div className="profile-section-title">我的标签</div>
+                <div className="profile-section-title">全局标签</div>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     {tags.map(tag => (
                         <span key={tag.id} className="tag-badge" style={{ background: tag.color + '20', color: tag.color, padding: '4px 12px', fontSize: 13 }}>
@@ -388,113 +304,6 @@ export default function Profile() {
                 </div>
             )}
 
-            {/* 充值弹窗 */}
-            {showUpgradeModal && (
-                <div style={{
-                    position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-                    background: 'rgba(0,0,0,0.4)', backdropFilter: 'blur(8px)',
-                    WebkitBackdropFilter: 'blur(8px)',
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    zIndex: 9999, padding: 20, animation: 'fadeIn 0.3s ease'
-                }} onClick={() => !upgrading && setShowUpgradeModal(false)}>
-                    <div onClick={e => e.stopPropagation()} style={{
-                        background: 'var(--bg-card)', borderRadius: 20, width: '100%', maxWidth: 360,
-                        overflow: 'hidden', boxShadow: '0 20px 60px rgba(0,0,0,0.2)',
-                        animation: 'modalIn 0.3s ease'
-                    }}>
-                        {/* 顶部金色横幅 */}
-                        <div style={{
-                            background: 'linear-gradient(135deg, #f59e0b, #eab308, #fbbf24)',
-                            padding: '28px 24px 24px', textAlign: 'center', position: 'relative'
-                        }}>
-                            <div style={{
-                                position: 'absolute', top: -30, right: -30,
-                                width: 100, height: 100, borderRadius: '50%',
-                                background: 'rgba(255,255,255,0.15)'
-                            }} />
-                            <div style={{ fontSize: 42, marginBottom: 8 }}>👑</div>
-                            <div style={{ fontSize: 22, fontWeight: 700, color: '#78350f' }}>开通高级会员</div>
-                            <div style={{ fontSize: 13, color: '#92400e', marginTop: 6 }}>解锁无限 AI 功能</div>
-                        </div>
-
-                        <div style={{ padding: '24px' }}>
-                            {/* 权益对比 */}
-                            <div style={{ marginBottom: 20 }}>
-                                <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)', marginBottom: 12 }}>
-                                    会员权益
-                                </div>
-                                {[
-                                    { icon: '✨', text: '智能摘要', free: '5次', vip: '无限' },
-                                    { icon: '🏷️', text: '智能分类', free: '5次', vip: '无限' },
-                                    { icon: '📋', text: '提取待办', free: '5次', vip: '无限' },
-                                    { icon: '📅', text: '日程规划', free: '5次', vip: '无限' },
-                                    { icon: '🧠', text: '思维导图', free: '5次', vip: '无限' },
-                                ].map((item, i) => (
-                                    <div key={i} style={{
-                                        display: 'flex', alignItems: 'center', padding: '8px 0',
-                                        borderBottom: i < 5 ? '1px solid var(--border-color)' : 'none',
-                                        fontSize: 13
-                                    }}>
-                                        <span style={{ width: 28 }}>{item.icon}</span>
-                                        <span style={{ flex: 1, color: 'var(--text-primary)' }}>{item.text}</span>
-                                        <span style={{
-                                            color: 'var(--text-muted)', fontSize: 12, width: 50, textAlign: 'center',
-                                            textDecoration: 'line-through'
-                                        }}>{item.free}</span>
-                                        <span style={{
-                                            color: '#f59e0b', fontSize: 12, fontWeight: 600, width: 50, textAlign: 'center'
-                                        }}>{item.vip}</span>
-                                    </div>
-                                ))}
-                            </div>
-
-                            {/* 价格 */}
-                            <div style={{
-                                textAlign: 'center', padding: '16px', borderRadius: 14,
-                                background: 'linear-gradient(135deg, #fef3c7, #fde68a)',
-                                marginBottom: 16
-                            }}>
-                                <div style={{ fontSize: 12, color: '#92400e', marginBottom: 4 }}>永久会员</div>
-                                <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'center', gap: 4 }}>
-                                    <span style={{ fontSize: 14, color: '#b45309' }}>¥</span>
-                                    <span style={{ fontSize: 36, fontWeight: 800, color: '#b45309' }}>9.9</span>
-                                </div>
-
-                            </div>
-
-                            {upgradeMsg && (
-                                <div style={{
-                                    padding: '10px 14px', borderRadius: 10, marginBottom: 12,
-                                    background: upgradeMsg.includes('成功') ? 'var(--msg-success-bg)' : 'var(--msg-error-bg)',
-                                    color: upgradeMsg.includes('成功') ? 'var(--success)' : 'var(--danger)',
-                                    fontSize: 13, textAlign: 'center', fontWeight: 500
-                                }}>
-                                    {upgradeMsg}
-                                </div>
-                            )}
-
-                            <button onClick={handleUpgrade} disabled={upgrading} style={{
-                                width: '100%', padding: '14px 0', borderRadius: 14, border: 'none',
-                                background: upgrading ? 'var(--btn-disabled-bg)' : 'linear-gradient(135deg, #f59e0b, #eab308)',
-                                color: upgrading ? 'var(--text-muted)' : '#fff', fontSize: 16, fontWeight: 700,
-                                cursor: upgrading ? 'not-allowed' : 'pointer', fontFamily: 'inherit',
-                                boxShadow: upgrading ? 'none' : '0 6px 20px rgba(245,158,11,0.35)',
-                                transition: 'all 0.3s ease'
-                            }}>
-                                {upgrading ? '处理中...' : '🎉 立即开通'}
-                            </button>
-
-                            <button onClick={() => setShowUpgradeModal(false)} style={{
-                                width: '100%', padding: '10px 0', marginTop: 8, border: 'none',
-                                background: 'transparent', color: 'var(--text-muted)', fontSize: 13,
-                                cursor: 'pointer', fontFamily: 'inherit'
-                            }}>
-                                暂不开通
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
         </div>
     )
 }

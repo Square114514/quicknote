@@ -20,14 +20,14 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import shutil
 import signal
+import socket
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
-import shutil
-import socket
 from typing import Dict, List, Optional
 
 # ─── 项目路径 ───────────────────────────────────────────────
@@ -46,6 +46,7 @@ NODE_DIR_NAMES = ["nodejs", "node", "node-v", "node-lts"]
 # ═══════════════════════════════════════════════════════════
 #  工具函数
 # ═══════════════════════════════════════════════════════════
+
 
 def print_banner() -> None:
     """Print startup banner."""
@@ -161,8 +162,7 @@ def kill_process_on_port(port: int) -> bool:
     if os.name != "nt":
         try:
             result = subprocess.run(
-                ["lsof", "-ti", f":{port}"],
-                capture_output=True, text=True, timeout=10
+                ["lsof", "-ti", f":{port}"], capture_output=True, text=True, timeout=10
             )
             if result.returncode == 0 and result.stdout.strip():
                 for pid in result.stdout.strip().split("\n"):
@@ -197,7 +197,9 @@ def kill_process_on_port(port: int) -> bool:
             try:
                 r = subprocess.run(
                     ["taskkill", "/F", "/PID", str(pid)],
-                    capture_output=True, text=True, timeout=10
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
                 )
                 if r.returncode == 0:
                     print(f"  已终止占用端口 {port} 的进程 (PID: {pid})")
@@ -280,7 +282,9 @@ def sync_api_ip(ip: str) -> None:
         print(f"✓ api.js 服务器地址已是最新: {new_server}")
 
 
-def start_process(name: str, cmd: List[str], cwd: Path, env: Dict[str, str]) -> subprocess.Popen:
+def start_process(
+    name: str, cmd: List[str], cwd: Path, env: Dict[str, str]
+) -> subprocess.Popen:
     """启动子进程并在后台线程中流式输出日志。"""
     creationflags = 0
     if os.name == "nt":
@@ -320,6 +324,7 @@ def stop_process(proc: subprocess.Popen) -> None:
 #  环境检查
 # ═══════════════════════════════════════════════════════════
 
+
 def check_prerequisites(env: Dict[str, str]) -> List[str]:
     """检查所有前置条件，返回错误列表。"""
     errors = []
@@ -332,7 +337,9 @@ def check_prerequisites(env: Dict[str, str]) -> List[str]:
     if not check_command("node", env):
         errors.append("未找到 Node.js。请安装 Node.js 或将 nodejs 目录放在项目根目录。")
     if not check_command("pnpm", env):
-        errors.append("未找到 pnpm。请安装 Node.js (含 pnpm) 或将 nodejs 目录放在项目根目录。")
+        errors.append(
+            "未找到 pnpm。请安装 Node.js (含 pnpm) 或将 nodejs 目录放在项目根目录。"
+        )
 
     # 检查 Node.js 版本
     if check_command("node", env):
@@ -340,8 +347,7 @@ def check_prerequisites(env: Dict[str, str]) -> List[str]:
             path_key = next((k for k in env.keys() if k.lower() == "path"), "PATH")
             node_exe = shutil.which("node", path=env.get(path_key))
             result = subprocess.run(
-                [node_exe, "--version"],
-                capture_output=True, text=True, timeout=10
+                [node_exe, "--version"], capture_output=True, text=True, timeout=10
             )
             if result.returncode == 0:
                 version = result.stdout.strip()
@@ -355,6 +361,7 @@ def check_prerequisites(env: Dict[str, str]) -> List[str]:
 # ═══════════════════════════════════════════════════════════
 #  APK 打包
 # ═══════════════════════════════════════════════════════════
+
 
 def build_apk(env: Dict[str, str]) -> None:
     """构建前端并同步到 Android 工程，尝试自动打包 APK。"""
@@ -456,6 +463,7 @@ def build_apk(env: Dict[str, str]) -> None:
 #  主入口
 # ═══════════════════════════════════════════════════════════
 
+
 def parse_args() -> argparse.Namespace:
     """解析命令行参数。"""
     parser = argparse.ArgumentParser(
@@ -473,11 +481,21 @@ def parse_args() -> argparse.Namespace:
   python start_all.py --build-apk  # 构建 APK (在自己电脑上用)
 """,
     )
-    parser.add_argument("--check", action="store_true", help="仅检查环境配置，不启动服务")
-    parser.add_argument("--skip-frontend", action="store_true", help="仅启动后端，不启动前端开发服务器")
-    parser.add_argument("--build-apk", action="store_true", help="构建前端并打包 APK（在自己电脑上用）")
-    parser.add_argument("--no-pnpm-install", action="store_true", help="跳过自动安装依赖")
-    parser.add_argument("--no-ip-sync", action="store_true", help="跳过自动同步 IP 到 api.js")
+    parser.add_argument(
+        "--check", action="store_true", help="仅检查环境配置，不启动服务"
+    )
+    parser.add_argument(
+        "--skip-frontend", action="store_true", help="仅启动后端，不启动前端开发服务器"
+    )
+    parser.add_argument(
+        "--build-apk", action="store_true", help="构建前端并打包 APK（在自己电脑上用）"
+    )
+    parser.add_argument(
+        "--no-pnpm-install", action="store_true", help="跳过自动安装依赖"
+    )
+    parser.add_argument(
+        "--no-ip-sync", action="store_true", help="跳过自动同步 IP 到 api.js"
+    )
     return parser.parse_args()
 
 
@@ -595,7 +613,9 @@ def main() -> None:
         # 等待前端初始化
         time.sleep(3)
         if frontend_proc.poll() is not None:
-            print(f"\n✗ 前端已退出，返回码 {frontend_proc.returncode}。请查看上方日志。")
+            print(
+                f"\n✗ 前端已退出，返回码 {frontend_proc.returncode}。请查看上方日志。"
+            )
             stop_process(backend_proc)
             sys.exit(1)
 

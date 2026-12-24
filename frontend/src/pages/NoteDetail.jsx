@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import api, { getToken } from "../api";
+import api, { getToken, canUse } from "../api";
 import AttachmentManager from "../components/AttachmentManager";
 import ShareModal from "../components/ShareModal";
 
@@ -63,112 +63,6 @@ function MindMapView({ data, level = 0 }) {
   );
 }
 
-// 会员升级弹窗
-function UpgradeModal({ show, onClose, navigate }) {
-  if (!show) return null;
-  return (
-    <div
-      style={{
-        position: "fixed",
-        top: 0,
-        left: 0,
-        right: 0,
-        bottom: 0,
-        background: "var(--modal-overlay)",
-        backdropFilter: "blur(8px)",
-        WebkitBackdropFilter: "blur(8px)",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        zIndex: 9999,
-        padding: 20,
-      }}
-      onClick={onClose}
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          background: "var(--bg-card)",
-          borderRadius: 20,
-          width: "100%",
-          maxWidth: 340,
-          overflow: "hidden",
-          boxShadow: "0 20px 60px rgba(0,0,0,0.2)",
-          animation: "modalIn 0.3s ease",
-        }}
-      >
-        <div
-          style={{
-            background: "linear-gradient(135deg, #6C63FF, #00D2FF)",
-            padding: "28px 24px",
-            textAlign: "center",
-          }}
-        >
-          <div style={{ fontSize: 42 }}>🔒</div>
-          <div
-            style={{
-              fontSize: 18,
-              fontWeight: 700,
-              color: "#fff",
-              marginTop: 8,
-            }}
-          >
-            免费次数已用完
-          </div>
-          <div
-            style={{
-              fontSize: 13,
-              color: "rgba(255,255,255,0.85)",
-              marginTop: 6,
-            }}
-          >
-            开通高级会员，享受无限次 AI 功能
-          </div>
-        </div>
-        <div style={{ padding: "20px" }}>
-          <button
-            onClick={() => {
-              onClose();
-              navigate("/profile");
-            }}
-            style={{
-              width: "100%",
-              padding: "13px 0",
-              borderRadius: 14,
-              border: "none",
-              background: "linear-gradient(135deg, #f59e0b, #eab308)",
-              color: "#fff",
-              fontSize: 15,
-              fontWeight: 700,
-              cursor: "pointer",
-              fontFamily: "inherit",
-              boxShadow: "0 6px 20px rgba(245,158,11,0.35)",
-            }}
-          >
-            👑 去开通会员
-          </button>
-          <button
-            onClick={onClose}
-            style={{
-              width: "100%",
-              padding: "10px 0",
-              marginTop: 8,
-              border: "none",
-              background: "transparent",
-              color: "var(--text-muted)",
-              fontSize: 13,
-              cursor: "pointer",
-              fontFamily: "inherit",
-            }}
-          >
-            稍后再说
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 export default function NoteDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -204,7 +98,6 @@ export default function NoteDetail() {
     });
   }
   const [aiLoading, setAiLoading] = useState("");
-  const [showUpgrade, setShowUpgrade] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [showShare, setShowShare] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
@@ -313,38 +206,41 @@ export default function NoteDetail() {
     ],
   );
 
-  const loadNote = useCallback(async () => {
-    skipAutoSaveRef.current = true;
-    dirtySinceSnapshotRef.current = false;
-    if (autoSaveTimerRef.current) {
-      clearTimeout(autoSaveTimerRef.current);
-      autoSaveTimerRef.current = null;
-    }
-    try {
-      const res = await api.get(`/notes/${id}`);
-      if (res.code === 200) {
-        setNote(res.data);
-        setTitle(res.data.title);
-        setContent(res.data.content);
-        setSummary(res.data.summary || "");
-        setCategory(res.data.category || "未分类");
-        setIsPinned(!!res.data.is_pinned);
-        setSaveStatus("saved");
-        baselineRef.current = snapshotFields(
-          res.data.title,
-          res.data.content,
-          res.data.category || "未分类",
-        );
-      }
-    } catch (err) {
-      console.error("加载笔记失败:", err);
-    }
-    skipAutoSaveRef.current = false;
-  }, [id]);
-
   useEffect(() => {
+    const controller = new AbortController();
+    async function loadNote() {
+      skipAutoSaveRef.current = true;
+      dirtySinceSnapshotRef.current = false;
+      if (autoSaveTimerRef.current) {
+        clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+      try {
+        const res = await api.get(`/notes/${id}`, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        if (res.code === 200) {
+          setNote(res.data);
+          setTitle(res.data.title);
+          setContent(res.data.content);
+          setSummary(res.data.summary || "");
+          setCategory(res.data.category || "未分类");
+          setIsPinned(!!res.data.is_pinned);
+          setSaveStatus("saved");
+          baselineRef.current = snapshotFields(
+            res.data.title,
+            res.data.content,
+            res.data.category || "未分类",
+          );
+        }
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        setToast(err.message || "加载笔记失败");
+      }
+      skipAutoSaveRef.current = false;
+    }
     loadNote();
-  }, [loadNote]);
+    return () => controller.abort();
+  }, [id]);
 
   useEffect(() => {
     if (skipAutoSaveRef.current || !note) return;
@@ -558,11 +454,6 @@ export default function NoteDetail() {
       let res;
       if (action === "summarize") {
         res = await api.post("/ai/summarize", { content });
-        if (res.code === 403 && res.data?.needUpgrade) {
-          setShowUpgrade(true);
-          setAiLoading("");
-          return;
-        }
         if (res.code === 200) {
           setSummary(res.data.summary);
           await api.put(`/notes/${id}`, {
@@ -576,11 +467,6 @@ export default function NoteDetail() {
         }
       } else if (action === "classify") {
         res = await api.post("/ai/classify", { content });
-        if (res.code === 403 && res.data?.needUpgrade) {
-          setShowUpgrade(true);
-          setAiLoading("");
-          return;
-        }
         if (res.code === 200) {
           setCategory(res.data.category);
           await api.put(`/notes/${id}`, {
@@ -594,40 +480,16 @@ export default function NoteDetail() {
         }
       } else if (action === "todos") {
         res = await api.post("/ai/extract-todos", { content });
-        if (res.code === 403 && res.data?.needUpgrade) {
-          setShowUpgrade(true);
-          setAiLoading("");
-          return;
-        }
         if (res.code === 200 && res.data.todos.length > 0) {
-          for (const todo of res.data.todos) {
-            await api.post("/schedules", {
-              title: todo.title,
-              start_time: todo.start_time,
-              source: "ai_extract",
-            });
-          }
-          setAiResult(`✅ 已提取 ${res.data.todos.length} 个待办到日程`);
+          setAiResult(`✅ 已提取 ${res.data.todos.length} 个待办（尚未写入）\n${res.data.todos.map(t => t.title + " " + (t.start_time || "")).join("\n")}`);
         } else {
           setAiResult(res.message || "未找到待办事项");
         }
       } else if (action === "plan") {
         res = await api.post("/ai/plan-schedule", { content });
-        if (res.code === 403 && res.data?.needUpgrade) {
-          setShowUpgrade(true);
-          setAiLoading("");
-          return;
-        }
         if (res.code === 200 && res.data.plans?.length > 0) {
-          for (const p of res.data.plans) {
-            await api.post("/schedules", {
-              title: p.title,
-              start_time: p.start_time,
-              source: "ai_extract",
-            });
-          }
           setAiResult(
-            `📅 已规划 ${res.data.plans.length} 项日程并同步\n\n${res.data.plans
+            `📅 已规划 ${res.data.plans.length} 项日程（尚未写入）\n\n${res.data.plans
               .map(
                 (p) =>
                   `${p.priority === "高" ? "🔴" : p.priority === "中" ? "🟡" : "🟢"} ${p.title} · ${p.duration || ""}`,
@@ -639,11 +501,6 @@ export default function NoteDetail() {
         }
       } else if (action === "mindmap") {
         res = await api.post("/ai/mindmap", { content });
-        if (res.code === 403 && res.data?.needUpgrade) {
-          setShowUpgrade(true);
-          setAiLoading("");
-          return;
-        }
         if (res.code === 200 && res.data.mindmap) {
           setMindmapData(res.data.mindmap);
           setAiResult("✅ 思维导图已生成");
@@ -651,8 +508,8 @@ export default function NoteDetail() {
           setAiResult(res.data?.raw || res.message || "❌ 生成失败");
         }
       }
-    } catch {
-      setAiResult("❌ AI 调用失败");
+    } catch (error) {
+      setAiResult("❌ " + error.message);
     }
     setAiLoading("");
   }
@@ -859,7 +716,7 @@ export default function NoteDetail() {
             gap: 6,
           }}
         >
-          <span style={{ fontSize: 16 }}>🤖</span> AI 智能功能
+          <span style={{ fontSize: 16 }}>🤖</span> AI 智能功能 {!canUse('ai') && '（未授权）'}
         </div>
         <div
           style={{
@@ -872,7 +729,7 @@ export default function NoteDetail() {
             <button
               key={a.key}
               onClick={() => !aiLoading && handleAI(a.key)}
-              disabled={!!aiLoading}
+              disabled={!!aiLoading || !canUse('ai')}
               style={{
                 background:
                   aiLoading === a.key
@@ -984,6 +841,7 @@ export default function NoteDetail() {
           }}
         >
           {aiResult}
+          {aiResult.includes("尚未写入") && <button className="btn btn-outline" onClick={() => navigate("/schedule")}>手动管理日程</button>}
         </div>
       )}
 
@@ -1004,12 +862,7 @@ export default function NoteDetail() {
         }}
       />
 
-      {/* 会员升级弹窗 */}
-      <UpgradeModal
-        show={showUpgrade}
-        onClose={() => setShowUpgrade(false)}
-        navigate={navigate}
-      />
+
 
       {showVersions && (
         <div

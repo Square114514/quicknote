@@ -1,3 +1,4 @@
+process.env.NODE_ENV = 'test';
 /**
  * 日程路由接口测试（白盒 / 集成）
  *
@@ -23,7 +24,7 @@ function buildApp() {
 }
 
 function authHeader(userId, role = 'user') {
-  const token = jwt.sign({ id: userId, role }, JWT_SECRET);
+  const token = jwt.sign({ v: 0, id: userId, role }, JWT_SECRET);
   return { Authorization: `Bearer ${token}` };
 }
 

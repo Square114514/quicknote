@@ -50,12 +50,7 @@
   <div id="root"></div>
   <script type="module" src="/src/main.jsx"></script>
   <script>
-    // 注册 Service Worker
-    if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('/sw.js').catch(() => { });
-      });
-    }
+    navigator.serviceWorker?.getRegistration("/").then(reg => reg?.update()).catch(() => {})
   </script>
 </body>
 

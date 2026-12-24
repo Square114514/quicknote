@@ -15,40 +15,30 @@ const sharp = require('sharp');
 
 const router = express.Router();
 
-// 自定义认证中间件：支持 Header Bearer Token 或 Query token 参数
-// 这是为了支持 <video>/<audio> 标签，它们无法携带自定义 Header
+const { permit, current, JWT_SECRET } = require('../middleware/auth');
+const { space, matches } = require('../files');
 const jwt = require('jsonwebtoken');
-const JWT_SECRET = process.env.JWT_SECRET || 'quicknote_secret_2024';
-
-function flexibleAuth(req, res, next) {
-    let token = null;
-    const authHeader = req.headers.authorization;
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-        token = authHeader.split(' ')[1];
-    } else if (req.query.token) {
-        token = req.query.token;
+const config = require('../config');
+router.use((req,res,next) => {
+    const match = /^\/file\/(\d+)$/.exec(req.path);
+    if (req.method === 'GET' && match && req.query.ticket) {
+        try {
+            const ticket = jwt.verify(req.query.ticket,JWT_SECRET,{algorithms:['HS256']});
+            if (ticket.scope === 'media:'+match[1]) req.user = current(ticket.id,ticket.v);
+        } catch {}
+        if (req.user) return next();
     }
-    if (!token) {
-        return res.status(401).json({ code: 401, message: '未登录' });
-    }
-    try {
-        req.user = jwt.verify(token, JWT_SECRET);
-        next();
-    } catch (e) {
-        return res.status(401).json({ code: 401, message: 'Token 无效或已过期' });
-    }
-}
-
-// 选择性认证：/file 和 /thumbnail 使用 flexibleAuth（支持 query token），其他用 authMiddleware
-router.use((req, res, next) => {
-    if (/^\/(file|thumbnail)\/\d+/.test(req.path)) {
-        return flexibleAuth(req, res, next);
-    }
-    return authMiddleware(req, res, next);
+    authMiddleware(req,res,next);
 });
+router.post('/ticket/:id',(req,res) => {
+    const row = db.prepare("SELECT id FROM attachments WHERE id=? AND user_id=? AND category IN ('audio','video')").get(req.params.id,req.user.id);
+    if (!row) return res.status(404).json({code:404,message:'附件不存在'});
+    const ticket = jwt.sign({id:req.user.id,v:req.user.token_version,scope:'media:'+row.id},JWT_SECRET,{expiresIn:'5m'});
+    res.json({code:200,data:{ticket}});
+});
+router.use(['/upload','/upload-multiple'],permit('upload'),space);
 
-// 确保上传目录存在
-const UPLOAD_DIR = path.resolve(__dirname, '../uploads');
+const UPLOAD_DIR = config.uploads;
 const THUMBNAIL_DIR = path.join(UPLOAD_DIR, 'thumbnails');
 
 if (!fs.existsSync(UPLOAD_DIR)) {
@@ -131,12 +121,7 @@ function getFileCategory(mimetype, filename) {
     for (const [category, config] of Object.entries(FILE_TYPES)) {
         const mimeMatch = config.mimes.includes(mimetype);
         const extMatch = config.exts.includes(ext);
-        // 严格模式：MIME 或 扩展名 至少有一个匹配，且另一个也匹配或不矛盾
         if (mimeMatch && extMatch) {
-            return category;
-        }
-        // 宽松匹配：至少一个匹配（兼容浏览器 MIME 差异），但记录警告
-        if (mimeMatch || extMatch) {
             return category;
         }
     }
@@ -162,15 +147,18 @@ function getFileIcon(category) {
  * 确保解析后的路径仍在 UPLOAD_DIR 内
  * 注意：file_path 存储的是 /uploads/... 形式，需先去掉前导 / 才能正确拼接
  */
-function safeResolvePath(inputPath) {
+function safeResolvePath(inputPath, userId, thumbnail = false) {
     if (!inputPath || typeof inputPath !== 'string') return null;
-    // 去掉前导 / 避免被 path.resolve 当作绝对路径
+    const root = thumbnail ? THUMBNAIL_DIR : UPLOAD_DIR;
+    const parent = path.join(root,String(userId));
     const relative = inputPath.replace(/^\/+/, '');
-    const resolved = path.resolve(__dirname, '..', relative);
-    if (!resolved.startsWith(UPLOAD_DIR)) {
-        return null; // 路径遍历攻击
-    }
-    return resolved;
+    if (!relative.startsWith('uploads/')) return null;
+    const file = path.resolve(UPLOAD_DIR,relative.slice(8));
+    if (path.dirname(file) !== parent) return null;
+    try {
+        if (!fs.statSync(file).isFile() || fs.realpathSync(file) !== file) return null;
+        return file;
+    } catch { return null; }
 }
 
 // 配置 multer 存储
@@ -185,7 +173,7 @@ const storage = multer.diskStorage({
     },
     filename: (req, file, cb) => {
         const timestamp = Date.now();
-        const random = Math.random().toString(36).substring(2, 8);
+        const random = require('node:crypto').randomUUID();
         const ext = path.extname(file.originalname);
         const baseName = path.basename(file.originalname, ext)
             .replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]/g, '_')
@@ -210,9 +198,26 @@ const upload = multer({
     fileFilter,
     limits: {
         fileSize: GLOBAL_MAX_FILE_SIZE,
-        files: 10
+        fields: 8, fieldSize: 16384, parts: 20, files: 10
     }
 });
+
+async function inspect(req,res,next) {
+    const files = req.files || (req.file ? [req.file] : []);
+    const total = files.reduce((sum,file) => sum+file.size,0);
+    for (const file of files) {
+        if (total > config.storage.batch*1024**2 || !await matches(file.path,path.extname(file.originalname).toLowerCase())) {
+            files.forEach(f => safeUnlink(f.path));
+            return res.json({code:400,message:'文件类型不符或总大小超限'});
+        }
+    }
+    if (res.destroyed || !current(req.user.id,req.user.token_version)) {
+        files.forEach(file => safeUnlink(file.path));
+        if (!res.destroyed) res.status(401).json({code:401,message:'请重新登录'});
+        return;
+    }
+    next();
+}
 
 // 生成图片缩略图
 async function generateThumbnail(filePath, userId, filename) {
@@ -233,7 +238,7 @@ async function generateThumbnail(filePath, userId, filename) {
         
         return true;
     } catch (e) {
-        console.error('生成缩略图失败:', e.message);
+
         return false;
     }
 }
@@ -247,7 +252,7 @@ function safeUnlink(filePath) {
             fs.unlinkSync(filePath);
         }
     } catch (e) {
-        console.error('删除文件失败:', e.message);
+
     }
 }
 
@@ -263,7 +268,7 @@ function validateNoteOwnership(noteId, userId) {
 // ===================== API 路由 =====================
 
 // 上传单个文件
-router.post('/upload', upload.single('file'), async (req, res) => {
+router.post('/upload', upload.single('file'), inspect, async (req, res) => {
     try {
         if (!req.file) {
             return res.json({ code: 400, message: '请选择要上传的文件' });
@@ -325,14 +330,17 @@ router.post('/upload', upload.single('file'), async (req, res) => {
         });
     } catch (e) {
         // 上传失败时清理已写入的文件
-        if (req.file) safeUnlink(req.file.path);
-        console.error('上传文件失败:', e);
-        res.json({ code: 500, message: e.message || '上传失败' });
+        if (req.file) {
+            safeUnlink(req.file.path);
+            safeUnlink(path.join(THUMBNAIL_DIR,String(req.user.id),req.file.filename.replace(/\.[^.]+$/, '_thumb.jpg')));
+        }
+
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 
 // 批量上传文件（使用事务保证数据一致性）
-router.post('/upload-multiple', upload.array('files', 10), async (req, res) => {
+router.post('/upload-multiple', upload.array('files', 10), inspect, async (req, res) => {
     try {
         if (!req.files || req.files.length === 0) {
             return res.json({ code: 400, message: '请选择要上传的文件' });
@@ -384,6 +392,7 @@ router.post('/upload-multiple', upload.array('files', 10), async (req, res) => {
         });
         
         transaction();
+        req.committed = true;
 
         // 事务成功后异步生成缩略图
         for (const item of attachments) {
@@ -417,9 +426,9 @@ router.post('/upload-multiple', upload.array('files', 10), async (req, res) => {
         });
     } catch (e) {
         // 批量上传失败时清理所有已写入的文件
-        if (req.files) req.files.forEach(f => safeUnlink(f.path));
-        console.error('批量上传失败:', e);
-        res.json({ code: 500, message: e.message || '上传失败' });
+        if (!req.committed && req.files) req.files.forEach(f => safeUnlink(f.path));
+
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 
@@ -447,7 +456,7 @@ router.get('/note/:noteId', (req, res) => {
             }))
         });
     } catch (e) {
-        res.json({ code: 500, message: e.message });
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 
@@ -469,7 +478,7 @@ router.get('/temp', (req, res) => {
             }))
         });
     } catch (e) {
-        res.json({ code: 500, message: e.message });
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 
@@ -503,7 +512,7 @@ router.put('/:id/link', (req, res) => {
             }
         });
     } catch (e) {
-        res.json({ code: 500, message: e.message });
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 
@@ -533,7 +542,7 @@ router.put('/link-batch', (req, res) => {
             data: { count }
         });
     } catch (e) {
-        res.json({ code: 500, message: e.message });
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 
@@ -559,7 +568,7 @@ router.put('/:id', (req, res) => {
             data: updated
         });
     } catch (e) {
-        res.json({ code: 500, message: e.message });
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 
@@ -575,14 +584,14 @@ router.delete('/:id', (req, res) => {
         }
 
         // 安全路径解析 — 防止路径遍历
-        const filePath = safeResolvePath(attachment.file_path);
+        const filePath = safeResolvePath(attachment.file_path,req.user.id);
         if (filePath) {
             safeUnlink(filePath);
         }
 
         // 删除缩略图
         if (attachment.thumbnail_path) {
-            const thumbPath = safeResolvePath(attachment.thumbnail_path);
+            const thumbPath = safeResolvePath(attachment.thumbnail_path,req.user.id,true);
             if (thumbPath) {
                 safeUnlink(thumbPath);
             }
@@ -593,11 +602,11 @@ router.delete('/:id', (req, res) => {
 
         res.json({ code: 200, message: '删除成功' });
     } catch (e) {
-        res.json({ code: 500, message: e.message });
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 
-// 获取附件文件（下载/预览）— 已通过 flexibleAuth 认证（支持 header 或 query token）
+// 文件下载使用认证头，媒体预览也可使用限定资源的短期票据。
 router.get('/file/:id', (req, res) => {
     try {
         const { id } = req.params;
@@ -610,13 +619,15 @@ router.get('/file/:id', (req, res) => {
         }
 
         // 安全路径解析
-        const filePath = safeResolvePath(attachment.file_path);
+        const filePath = safeResolvePath(attachment.file_path,req.user.id);
         if (!filePath || !fs.existsSync(filePath)) {
             return res.status(404).json({ code: 404, message: '文件不存在' });
         }
 
-        res.setHeader('Content-Type', attachment.mime_type || 'application/octet-stream');
-        if (download === 'true') {
+        const inline = /^(image\/(png|jpeg|webp|gif)|audio\/(mpeg|wav|ogg|mp4|x-m4a|aac|x-aac|mp4a-latm|m4a)|video\/(mp4|quicktime|webm))$/.test(attachment.mime_type);
+        res.setHeader('Content-Type', inline ? attachment.mime_type : 'application/octet-stream');
+        res.setHeader('Content-Security-Policy',"default-src 'none'; sandbox");
+        if (!inline || download === 'true') {
             res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(attachment.original_name)}`);
         } else {
             res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(attachment.original_name)}`);
@@ -624,7 +635,7 @@ router.get('/file/:id', (req, res) => {
 
         res.sendFile(filePath);
     } catch (e) {
-        res.status(500).json({ code: 500, message: e.message });
+        res.status(500).json({ code: 500, message: '处理失败' });
     }
 });
 
@@ -640,7 +651,7 @@ router.get('/thumbnail/:id', (req, res) => {
         }
 
         // 安全路径解析
-        const thumbPath = safeResolvePath(attachment.thumbnail_path);
+        const thumbPath = safeResolvePath(attachment.thumbnail_path,req.user.id,true);
         if (!thumbPath || !fs.existsSync(thumbPath)) {
             return res.status(404).json({ code: 404, message: '缩略图不存在' });
         }
@@ -648,7 +659,7 @@ router.get('/thumbnail/:id', (req, res) => {
         res.setHeader('Content-Type', 'image/jpeg');
         res.sendFile(thumbPath);
     } catch (e) {
-        res.status(500).json({ code: 500, message: e.message });
+        res.status(500).json({ code: 500, message: '处理失败' });
     }
 });
 
@@ -686,7 +697,7 @@ router.get('/stats', (req, res) => {
             }
         });
     } catch (e) {
-        res.json({ code: 500, message: e.message });
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 
@@ -702,10 +713,10 @@ router.post('/cleanup-temp', (req, res) => {
         let cleaned = 0;
         for (const attachment of expiredAttachments) {
             // 安全删除物理文件
-            const filePath = safeResolvePath(attachment.file_path);
+            const filePath = safeResolvePath(attachment.file_path,req.user.id);
             if (filePath) safeUnlink(filePath);
             if (attachment.thumbnail_path) {
-                const thumbPath = safeResolvePath(attachment.thumbnail_path);
+                const thumbPath = safeResolvePath(attachment.thumbnail_path,req.user.id,true);
                 if (thumbPath) safeUnlink(thumbPath);
             }
             db.prepare('DELETE FROM attachments WHERE id = ?').run(attachment.id);
@@ -718,7 +729,7 @@ router.post('/cleanup-temp', (req, res) => {
             data: { cleaned }
         });
     } catch (e) {
-        res.json({ code: 500, message: e.message });
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 
@@ -739,10 +750,10 @@ router.use((err, req, res, next) => {
         if (err.code === 'LIMIT_FILE_COUNT') {
             return res.json({ code: 400, message: '一次最多上传10个文件' });
         }
-        return res.json({ code: 400, message: err.message });
+        return res.json({ code: 400, message: '处理失败' });
     }
     if (err) {
-        return res.json({ code: 400, message: err.message });
+        return res.json({ code: 400, message: '不支持的文件类型' });
     }
     next();
 });

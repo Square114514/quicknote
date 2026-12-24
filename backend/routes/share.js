@@ -4,6 +4,7 @@ const db = require('../db');
 const { authMiddleware } = require('../middleware/auth');
 
 const router = express.Router();
+router.use(require('../middleware/limit')(60));
 
 const SHARE_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const SHARE_CODE_LENGTH = 8;
@@ -75,6 +76,8 @@ function schedulePayload(schedule) {
 }
 
 function getAppBaseUrl(req) {
+    const config = require('../config');
+    if (config.prod) return config.origins[0];
     const fromClient = req.get('x-share-base-url');
     if (fromClient) return String(fromClient).replace(/\/$/, '');
     const host = req.get('x-forwarded-host') || req.get('host') || 'localhost:3001';
@@ -129,7 +132,7 @@ router.get('/preview/:code', (req, res) => {
     try {
         fetchSharePreview(req.params.code, req, res);
     } catch (e) {
-        res.json({ code: 500, message: e.message });
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 
@@ -138,12 +141,20 @@ router.get('/:code', (req, res) => {
     try {
         fetchSharePreview(req.params.code, req, res);
     } catch (e) {
-        res.json({ code: 500, message: e.message });
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 
 // 以下接口需要登录
 router.use(authMiddleware);
+router.delete('/:type/:id',(req,res) => {
+    const result = db.prepare('DELETE FROM shares WHERE type=? AND resource_id=? AND user_id=?').run(req.params.type,req.params.id,req.user.id);
+    res.json({code:200,data:{revoked:result.changes}});
+});
+router.delete('/:code',(req,res) => {
+    const result = db.prepare('DELETE FROM shares WHERE code=? AND user_id=?').run(req.params.code,req.user.id);
+    res.json({code:result.changes?200:404});
+});
 
 // 创建笔记分享
 router.post('/note/:id', (req, res) => {
@@ -177,7 +188,7 @@ router.post('/note/:id', (req, res) => {
 
         res.json({ code: 200, message: '分享链接已生成', data: buildShareResponse(share, req) });
     } catch (e) {
-        res.json({ code: 500, message: e.message });
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 
@@ -213,7 +224,7 @@ router.post('/schedule/:id', (req, res) => {
 
         res.json({ code: 200, message: '分享链接已生成', data: buildShareResponse(share, req) });
     } catch (e) {
-        res.json({ code: 500, message: e.message });
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 
@@ -225,7 +236,7 @@ router.post('/resolve', (req, res) => {
         if (!parsed) return res.json({ code: 400, message: '无法识别分享链接，请检查格式' });
         res.json({ code: 200, data: { code: parsed } });
     } catch (e) {
-        res.json({ code: 500, message: e.message });
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 
@@ -296,7 +307,7 @@ router.post('/import', (req, res) => {
 
         res.json({ code: 400, message: '不支持的分享类型' });
     } catch (e) {
-        res.json({ code: 500, message: e.message });
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 

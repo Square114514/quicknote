@@ -10,7 +10,7 @@ export function setTheme(mode) {
   else document.documentElement.removeAttribute('data-theme')
   try {
     localStorage.setItem(THEME_KEY, dark ? 'dark' : 'light')
-  } catch (_) { /* ignore */ }
+  } catch { /* ignore */ }
   const meta = document.querySelector('meta[name="theme-color"]')
   if (meta) meta.setAttribute('content', dark ? '#161b22' : '#6C63FF')
 }
@@ -23,6 +23,6 @@ export function initTheme() {
   let mode = 'light'
   try {
     if (localStorage.getItem(THEME_KEY) === 'dark') mode = 'dark'
-  } catch (_) { /* ignore */ }
+  } catch { /* ignore */ }
   setTheme(mode)
 }

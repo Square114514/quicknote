@@ -1,14 +1,5 @@
-//cd backend && node --test tests/ai.test.js
-/**
- * AI 接口模块测试（白盒 + 黑盒）
- *
- * 白盒部分覆盖 6 条独立路径：鉴权、配额、参数校验、AI 解析兜底、日程过滤去重、主流程落库。
- * 黑盒部分按等价类划分：有效输入（总结/上传/配置）与无效输入（空文本/非法后缀/未登录）。
- *
- * 说明：
- * - 使用真实 Express 路由 + 测试数据库，AI 服务方法采用 stub，避免外部模型调用不稳定。
- * - 子测试须 await，且每个用例前清理用户数据，确保可重复执行、互不干扰。
- */
+process.env.NODE_ENV = 'test';
+// 使用独立数据库和模拟模型验证授权、额度、建议输出及上传解析。
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');
@@ -22,8 +13,7 @@ const aiRouter = require('../routes/ai');
 const aiService = require('../services/aiService');
 const { JWT_SECRET } = require('../middleware/auth');
 
-const AI_FREE_LIMIT = 5;
-const UPLOAD_DIR = path.resolve(__dirname, '../uploads');
+const UPLOAD_DIR = require('../config').uploads;
 
 // 备份原始 AI 服务方法，测试结束后还原
 const originalAiService = {
@@ -45,7 +35,7 @@ function buildApp() {
 }
 
 function authHeader(userId, role = 'user') {
-  const token = jwt.sign({ id: userId, role }, JWT_SECRET);
+  const token = jwt.sign({ v: 0, id: userId, role }, JWT_SECRET);
   return { Authorization: `Bearer ${token}` };
 }
 
@@ -93,6 +83,8 @@ test('AI接口模块 - 白盒+黑盒全量测试', async (t) => {
     ]),
   });
 
+  Object.assign(require('../config').ai,{enabled:true,key:'mock',day:100,month:100,rate:30});
+  db.prepare('UPDATE users SET ai_enabled=1,upload_enabled=1 WHERE id=?').run(testUserId);
   const app = buildApp();
   const server = createServer(app);
   await new Promise((resolve) => server.listen(0, resolve));
@@ -100,6 +92,7 @@ test('AI接口模块 - 白盒+黑盒全量测试', async (t) => {
   const baseUrl = `http://127.0.0.1:${address.port}`;
 
   const cleanupUserData = () => {
+    db.prepare('DELETE FROM cost_log').run();
     db.prepare('DELETE FROM ai_usage WHERE user_id = ?').run(testUserId);
     db.prepare('DELETE FROM schedules WHERE user_id = ?').run(testUserId);
     db.prepare('DELETE FROM user_settings WHERE user_id = ?').run(testUserId);
@@ -127,13 +120,9 @@ test('AI接口模块 - 白盒+黑盒全量测试', async (t) => {
     assert.equal(body.code, 401);
   });
 
-  // Path2：免费用户额度用尽后，checkQuota 应返回 403 + needUpgrade
-  await t.test('【白盒 Path2】免费额度耗尽，接口拦截（返回403）', async () => {
+  await t.test('daily budget blocks calls', async () => {
     cleanupUserData();
-    const insertUsage = db.prepare('INSERT INTO ai_usage (user_id, action) VALUES (?, ?)');
-    for (let i = 0; i < AI_FREE_LIMIT; i += 1) {
-      insertUsage.run(testUserId, 'summarize');
-    }
+    for (let i=0;i<10;i++) require('../costs').reserve(require('../middleware/auth').find.get(testUserId),'ai',String(i)).finish(true);
     const body = await request(
       baseUrl,
       'POST',
@@ -141,8 +130,7 @@ test('AI接口模块 - 白盒+黑盒全量测试', async (t) => {
       { content: '测试分类内容' },
       authHeader(testUserId)
     );
-    assert.equal(body.code, 403);
-    assert.equal(body.data.needUpgrade, true);
+    assert.equal(body.code, 402);
   });
 
   // Path3：必填参数 content 为空时，路由层参数校验返回 400
@@ -174,38 +162,11 @@ test('AI接口模块 - 白盒+黑盒全量测试', async (t) => {
     assert.equal(body.data.raw, '非JSON原始数据');
   });
 
-  // Path5：低置信度/空标题跳过，相同日程二次请求应 dedup
-  await t.test('【白盒 Path5】日程接口：低置信/重复数据过滤', async () => {
+  await t.test('schedule suggestions never create rows', async () => {
     cleanupUserData();
-    aiService.processScheduleCommands = async () => ({
-      success: true,
-      content: JSON.stringify([
-        { action: 'create', title: '晨会', start_time: '2099-01-01 09:00:00', confidence: 0.91 },
-        { action: 'create', title: '低置信日程', start_time: '2099-01-10 10:00:00', confidence: 0.2 },
-        { action: 'create', title: '', start_time: '2099-01-11 11:00:00', confidence: 0.9 },
-      ]),
-    });
-    const firstReq = await request(
-      baseUrl,
-      'POST',
-      '/api/ai/extract-schedules',
-      { transcript: '明天召开晨会', note_id: '' },
-      authHeader(testUserId)
-    );
-    assert.equal(firstReq.code, 200);
-    assert.equal(firstReq.data.created.length, 1);
-    assert.equal(firstReq.data.skipped.length, 2);
-
-    const secondReq = await request(
-      baseUrl,
-      'POST',
-      '/api/ai/extract-schedules',
-      { transcript: '明天召开晨会', note_id: '' },
-      authHeader(testUserId)
-    );
-    assert.equal(secondReq.code, 200);
-    assert.equal(secondReq.data.created.length, 0);
-    assert.ok(secondReq.data.skipped.some((item) => item.reason === 'dedup'));
+    const body = await request(baseUrl,'POST','/api/ai/extract-schedules',{transcript:'晨会'},authHeader(testUserId));
+    assert.equal(body.data.suggestions[0].title,'晨会');
+    assert.equal(db.prepare('SELECT count(*) n FROM schedules').get().n,0);
   });
 
   // Path6：主流程成功返回结果，并写入 ai_usage 使用记录
@@ -257,22 +218,12 @@ test('AI接口模块 - 白盒+黑盒全量测试', async (t) => {
     assert.equal(body.data.text, fileContent);
   });
 
-  // 有效等价类：PUT 写入后 GET 应读到相同配置
-  await t.test('【黑盒 有效等价类3】AI配置读写功能', async () => {
-    cleanupUserData();
-    const putRes = await request(
-      baseUrl,
-      'PUT',
-      '/api/ai/settings',
-      { ai_provider: 'deepseek', ai_model: 'test-model' },
-      authHeader(testUserId)
-    );
-    assert.equal(putRes.code, 200);
-
-    const getRes = await request(baseUrl, 'GET', '/api/ai/settings', null, authHeader(testUserId));
-    assert.equal(getRes.code, 200);
-    assert.equal(getRes.data.ai_provider, 'deepseek');
-    assert.equal(getRes.data.ai_model, 'test-model');
+  await t.test('settings cannot expose or override provider', async () => {
+    const headers = authHeader(testUserId);
+    const write = await request(baseUrl,'PUT','/api/ai/settings',{ai_base_url:'https://invalid.example'},headers);
+    assert.equal(write.code,403);
+    const read = await request(baseUrl,'GET','/api/ai/settings',null,headers);
+    assert.deepEqual(read.data,{configured:true});
   });
 
   // 无效等价类：空 content 应被拒绝

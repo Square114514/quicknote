@@ -1,29 +1,44 @@
 import axios from 'axios';
 
-const DEFAULT_SERVER = 'http://172.24.222.57:3001';
-const isNative = typeof window !== 'undefined' && window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform();
-
-function getServerUrl() {
-    return localStorage.getItem('server_url') || DEFAULT_SERVER;
+const DEFAULT_SERVER = 'http://localhost:3001';
+const isNative = typeof window !== 'undefined' && window.Capacitor?.isNativePlatform?.();
+function normalize(input) {
+    if (!input) return '';
+    try {
+        const url = new URL(input.includes('://') ? input : 'https://' + input);
+        if (url.username || url.password || url.pathname !== '/' || url.search || url.hash) return '';
+        if (url.protocol === 'https:' || (!import.meta.env.PROD && url.protocol === 'http:')) return url.origin;
+    } catch { return ''; }
+    return '';
 }
-
+function getServerUrl() {
+    if (!isNative && typeof window !== 'undefined') return window.location.origin;
+    return normalize(localStorage.getItem('server_url')) ||
+        normalize(import.meta.env.VITE_SERVER_URL) || (import.meta.env.PROD ? '' : DEFAULT_SERVER);
+}
 function setServerUrl(url) {
-    // 自动补全协议和端口
-    let u = url.trim();
-    if (u && !u.startsWith('http')) u = 'http://' + u;
-    if (u && !u.match(/:\d+$/)) u = u + ':3001';
-    localStorage.setItem('server_url', u);
-    // 动态更新 axios baseURL
-    api.defaults.baseURL = isNative ? `${u}/api` : '/api';
-    return u;
+    const origin = normalize(url.trim());
+    if (!origin) return '';
+    if (isNative && origin !== getServerUrl()) clearAuth();
+    localStorage.setItem('server_url', origin);
+    api.defaults.baseURL = isNative ? origin + '/api' : '/api';
+    return origin;
+}
+export function canUse(feature) {
+    const user = getUser();
+    return user?.role === 'admin' || !!user?.[feature + '_enabled'];
 }
 
 const api = axios.create({
     baseURL: isNative ? `${getServerUrl()}/api` : '/api',
-    timeout: 30000,
+    timeout: 65000,
 });
 
 api.interceptors.request.use(config => {
+    if (isNative && !getServerUrl()) throw Error('请先设置 HTTPS 服务器地址');
+    if (/^\/(ai\/|voice\/)/.test(config.url) && !config.headers['Idempotency-Key']) {
+        config.headers['Idempotency-Key'] = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+    }
     const token = localStorage.getItem('token');
     if (token) {
         config.headers.Authorization = `Bearer ${token}`;
@@ -42,6 +57,7 @@ api.interceptors.response.use(
             localStorage.removeItem('user');
             window.location.hash = '#/login';
         }
+        err.message = err.response?.data?.message || err.message;
         return Promise.reject(err);
     }
 );

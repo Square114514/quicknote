@@ -1,0 +1,22 @@
+[Unit]
+Description=QuickNote
+After=network.target
+
+[Service]
+User=quicknote
+Group=quicknote
+WorkingDirectory=/opt/quicknote/current/backend
+EnvironmentFile=/etc/quicknote/quicknote.env
+ExecStart=/usr/bin/env node server.js
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=80
+UMask=0077
+ProtectSystem=strict
+ReadWritePaths=/var/lib/quicknote
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,9 +1,8 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useEffectEvent, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
-import api, { getUser } from '../api'
+import api, { getUser, canUse } from '../api'
 
-let Capacitor = null
-try { Capacitor = window.Capacitor } catch { }
+const Capacitor = window.Capacitor
 const isNative = Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform()
 
 export default function Home() {
@@ -12,9 +11,7 @@ export default function Home() {
     const [transcript, setTranscript] = useState('')
     const [liveText, setLiveText] = useState('')
     const [recentNotes, setRecentNotes] = useState([])
-    const [autoSchedulesInfo, setAutoSchedulesInfo] = useState(null) // { created, updated, deleted, completed, skipped }
-    const [reminders, setReminders] = useState([])
-    const [showReminders, setShowReminders] = useState(true)
+    const [autoSchedulesInfo, setAutoSchedulesInfo] = useState(null)
     const navigate = useNavigate()
     const user = getUser()
     const touchRef = useRef(false)
@@ -28,7 +25,7 @@ export default function Home() {
     const processorRef = useRef(null)
     const listenerRef = useRef(null)
     const resultRef = useRef({})      // sn -> text
-    const appIdRef = useRef('')
+    const attempt = useRef(0)
     const frameStatusRef = useRef(0)  // 0=first, 1=middle, 2=last
     const sendTimerRef = useRef(null)
     const audioQueueRef = useRef([])  // base64 音频队列
@@ -37,10 +34,24 @@ export default function Home() {
 
     useEffect(() => { loadRecent() }, [])
 
+    const releaseCapture = useEffectEvent(() => {
+        clearTimeout(pressTimer.current)
+        if (!wsRef.current && !sendTimerRef.current) {
+            ++attempt.current
+            return
+        }
+        const ws = wsRef.current
+        wsRef.current = null
+        ws?.close()
+        stopRecording('已取消')
+    })
+    useEffect(() => () => releaseCapture(), [])
+
+    const pollReminders = useEffectEvent(() => checkReminders())
     useEffect(() => {
-        checkReminders()
+        pollReminders()
         initLocalNotifications()
-        reminderTimer.current = setInterval(checkReminders, 5 * 60 * 1000)
+        reminderTimer.current = setInterval(pollReminders, 5 * 60 * 1000)
         return () => { if (reminderTimer.current) clearInterval(reminderTimer.current) }
     }, [])
 
@@ -48,7 +59,7 @@ export default function Home() {
         try {
             const res = await api.get('/notes')
             if (res.code === 200) setRecentNotes(res.data.slice(0, 3))
-        } catch { }
+        } catch { /* 保留当前状态 */ }
     }
 
     async function initLocalNotifications() {
@@ -68,11 +79,10 @@ export default function Home() {
             const res = await api.get('/ai/reminders')
             if (res.code === 200) {
                 const list = Array.isArray(res.data) ? res.data : []
-                setReminders(list)
                 tryScheduleLocalNotifications(list)
                 processTriggeredReminders(list)
             }
-        } catch { }
+        } catch { /* 保留当前状态 */ }
     }
 
     async function processTriggeredReminders(list) {
@@ -95,7 +105,7 @@ export default function Home() {
             try {
                 await api.put(`/schedules/${item.id}`, { remind_at: nextAt })
                 nextCache[item.id] = marker
-            } catch { }
+            } catch { /* 保留当前状态 */ }
         }
         setRollForwardMap(nextCache)
     }
@@ -113,7 +123,7 @@ export default function Home() {
     }
 
     function setRollForwardMap(map) {
-        try { localStorage.setItem('rollforward_map', JSON.stringify(map || {})) } catch { }
+        try { localStorage.setItem('rollforward_map', JSON.stringify(map || {})) } catch { /* 保留当前状态 */ }
     }
 
     function calcNextRemindAt(schedule) {
@@ -145,7 +155,7 @@ export default function Home() {
     }
 
     function saveScheduledMap(map) {
-        try { localStorage.setItem('scheduled_local_notifs', JSON.stringify(map || {})) } catch { }
+        try { localStorage.setItem('scheduled_local_notifs', JSON.stringify(map || {})) } catch { /* 保留当前状态 */ }
     }
 
     async function tryScheduleLocalNotifications(list) {
@@ -181,21 +191,9 @@ export default function Home() {
         try {
             await LocalNotifications.schedule({ notifications: notifs })
             saveScheduledMap(scheduled)
-        } catch { }
+        } catch { /* 保留当前状态 */ }
     }
 
-    function getTimeRemaining(startTime) {
-        if (!startTime) return '即将开始'
-        const now = new Date()
-        const target = new Date(startTime)
-        if (Number.isNaN(target.getTime())) return '即将开始'
-        const diff = target - now
-        if (diff < 0) return '已开始'
-        const hours = Math.floor(diff / 3600000)
-        const mins = Math.floor((diff % 3600000) / 60000)
-        if (hours > 0) return `${hours}小时${mins}分钟后`
-        return `${mins}分钟后`
-    }
 
     // ====== ArrayBuffer -> base64 ======
     function arrayBufferToBase64(buffer) {
@@ -254,23 +252,13 @@ export default function Home() {
 
         const frame = { data: { status, format: 'audio/L16;rate=16000', encoding: 'raw', audio: audioBase64 } }
 
-        // 第一帧需要带 common 和 business 参数
-        if (status === 0) {
-            frame.common = { app_id: appIdRef.current }
-            frame.business = {
-                language: 'zh_cn',
-                domain: 'iat',
-                accent: 'mandarin',
-                vad_eos: 3000,
-                dwa: 'wpgs'  // 动态修正
-            }
-        }
-
         ws.send(JSON.stringify(frame))
     }
 
     // ====== 核心：讯飞语音听写 ======
-    const doRecognize = useCallback(async () => {
+    async function doRecognize() {
+        if (wsRef.current) return
+        const run = ++attempt.current
         setRecording(true)
         setTranscript('')
         setAutoSchedulesInfo(null)
@@ -285,25 +273,21 @@ export default function Home() {
             if (urlRes.code !== 200 || !urlRes.data?.url) {
                 throw new Error('无法获取语音服务地址')
             }
-            appIdRef.current = urlRes.data.appId
-
-            // 2. 连接 WebSocket
-            const ws = new WebSocket(urlRes.data.url)
+            if (run !== attempt.current) return
+            const address = new URL(urlRes.data.url, new URL(api.defaults.baseURL, window.location.href))
+            address.protocol = address.protocol === 'https:' ? 'wss:' : 'ws:'
+            const ws = new WebSocket(address.href)
             wsRef.current = ws
-
-            ws.onopen = () => {
-                console.log('✅ 讯飞 WebSocket 已连接')
-                // 开始采集音频
-                if (isNative) {
-                    startNativeCapture(ws)
-                } else {
-                    startBrowserCapture(ws)
-                }
-            }
-
             ws.onmessage = (event) => {
+                if (wsRef.current !== ws) return
                 try {
                     const resp = JSON.parse(event.data)
+                    if (resp.ready) {
+                        if (run !== attempt.current) return ws.close()
+                        const capture = isNative ? startNativeCapture(ws) : startBrowserCapture(ws)
+                        capture.catch(() => stopRecording('无法打开麦克风'))
+                        return
+                    }
                     const parsed = parseIATResult(resp)
                     if (parsed && parsed.text) {
                         resultRef.current[parsed.sn] = parsed.text
@@ -325,25 +309,21 @@ export default function Home() {
                 }
             }
 
-            ws.onerror = (e) => {
-                console.error('WebSocket 错误:', e)
-            }
-
-            ws.onclose = (event) => {
-                console.log('WebSocket 关闭:', event.code)
-                finishRecognition()
+            ws.onclose = event => {
+                if (wsRef.current !== ws) return
+                stopRecording(event.code === 1008 ? event.reason : event.code !== 1000 ? '语音服务暂不可用' : undefined)
             }
         } catch (err) {
-            console.error('语音识别错误:', err)
+            if (run !== attempt.current) return
             setRecording(false)
             setTranscript('⚠️ ' + (err.message || '语音识别启动失败'))
         }
-    }, [])
+    }
 
     // ====== 原生 Android 音频采集 ======
     async function startNativeCapture(ws) {
         const VoicePlugin = Capacitor.Plugins.VoiceRecognition
-        if (!VoicePlugin) { setTranscript('⚠️ 语音插件不可用'); return }
+        if (!VoicePlugin) throw Error('语音插件不可用')
 
         // 监听原生音频数据
         listenerRef.current = await VoicePlugin.addListener('audioData', (event) => {
@@ -352,11 +332,15 @@ export default function Home() {
             }
         })
 
+        if (wsRef.current !== ws || ws.readyState !== WebSocket.OPEN) {
+            await listenerRef.current?.remove()
+            return
+        }
         // 启动原生采集
         const result = await VoicePlugin.startCapture()
+        if (wsRef.current !== ws || ws.readyState !== WebSocket.OPEN) { await VoicePlugin.stopCapture(); return }
         if (!result.success) {
-            setTranscript('⚠️ ' + (result.error || '音频采集失败'))
-            return
+            throw Error('音频采集失败')
         }
 
         // 定时发送音频帧
@@ -368,6 +352,10 @@ export default function Home() {
         const stream = await navigator.mediaDevices.getUserMedia({
             audio: { sampleRate: 16000, channelCount: 1, echoCancellation: true, noiseSuppression: true }
         })
+        if (wsRef.current !== ws || ws.readyState !== WebSocket.OPEN) {
+            stream.getTracks().forEach(track => track.stop())
+            return
+        }
         mediaStreamRef.current = stream
 
         const audioContext = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 })
@@ -409,6 +397,7 @@ export default function Home() {
 
     // ====== 停止录音 ======
     function stopRecording(errorMsg) {
+        ++attempt.current
         // 停止发送定时器
         if (sendTimerRef.current) {
             clearInterval(sendTimerRef.current)
@@ -422,18 +411,20 @@ export default function Home() {
             if (listenerRef.current) { listenerRef.current.remove(); listenerRef.current = null }
         } else {
             // 浏览器模式
-            if (processorRef.current) { try { processorRef.current.disconnect() } catch { } processorRef.current = null }
-            if (audioContextRef.current) { try { audioContextRef.current.close() } catch { } audioContextRef.current = null }
+            if (processorRef.current) { try { processorRef.current.disconnect() } catch { /* 保留当前状态 */ } processorRef.current = null }
+            if (audioContextRef.current) { try { audioContextRef.current.close() } catch { /* 保留当前状态 */ } audioContextRef.current = null }
             if (mediaStreamRef.current) { mediaStreamRef.current.getTracks().forEach(t => t.stop()); mediaStreamRef.current = null }
         }
 
         // 发送结束帧
         if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-            sendAudioFrame(wsRef.current, '', 2) // status=2 表示最后一帧
+            const closing = wsRef.current
+            sendAudioFrame(closing, '', 2) // status=2 表示最后一帧
             setTimeout(() => {
-                if (wsRef.current) { try { wsRef.current.close() } catch { } wsRef.current = null }
+                if (wsRef.current === closing) closing.close()
             }, 3000)
         } else {
+            wsRef.current?.close()
             wsRef.current = null
             finishRecognition(errorMsg)
         }
@@ -508,39 +499,7 @@ export default function Home() {
             const title = content.substring(0, 20) + (content.length > 20 ? '...' : '')
             const res = await api.post('/notes', { title, content, is_voice: true })
             if (res.code === 200) {
-                const noteId = res.data?.id
-                try {
-                    const ex = await api.post('/ai/extract-schedules', { transcript: content, note_id: noteId })
-                    if (ex.code === 200) {
-                        const d = ex.data || {}
-                        const info = {
-                            created: d.created?.length || 0,
-                            updated: d.updated?.length || 0,
-                            deleted: d.deleted?.length || 0,
-                            completed: d.completed?.length || 0,
-                            skipped: d.skipped?.length || 0,
-                        }
-                        setAutoSchedulesInfo(info)
-                        const acted = info.created + info.updated + info.deleted + info.completed
-                        if (acted === 0 && info.skipped === 0) {
-                            setTranscript(
-                                d.raw
-                                    ? '⚠️ AI 返回格式异常，未能创建日程，笔记已保存'
-                                    : '⚠️ 未识别到可创建的日程，请说清时间（如：明天下午3点开会），笔记已保存'
-                            )
-                        } else {
-                            setTranscript('')
-                        }
-                    } else if (ex.code === 403) {
-                        setTranscript('⚠️ AI 免费次数已用完，无法自动处理日程')
-                    } else if (ex.message) {
-                        setTranscript('⚠️ 日程处理失败：' + ex.message)
-                    }
-                } catch (err) {
-                    const msg = err?.response?.data?.message || err?.message
-                    if (msg) setTranscript('⚠️ 日程处理失败：' + msg)
-                }
-
+                setAutoSchedulesInfo({ content })
                 loadRecent()
                 checkReminders()
             } else if (res.message) {
@@ -567,6 +526,7 @@ export default function Home() {
                 <div className="pulse-ring" style={{ animationDelay: '1.2s' }}></div>
                 <button
                     className={`voice-btn ${recording ? 'recording' : ''} ${pressing ? 'pressing' : ''}`}
+                    disabled={!canUse('voice')}
                     onTouchStart={handleTouchStart}
                     onTouchEnd={handleTouchEnd}
                     onMouseDown={handleMouseDown}
@@ -596,8 +556,8 @@ export default function Home() {
                 </>
             ) : (
                 <>
-                    <p className="voice-hint">长按说话 · 松开结束</p>
-                    <p className="voice-hint-sub">点按可快速录制</p>
+                    <p className="voice-hint">{canUse('voice') ? '长按说话 · 松开结束' : '未开通语音识别'}</p>
+                    {canUse('voice') && <p className="voice-hint-sub">点按可快速录制</p>}
                 </>
             )}
 
@@ -622,30 +582,25 @@ export default function Home() {
                     border: '1px solid rgba(16, 185, 129, 0.25)', textAlign: 'left',
                     boxShadow: '0 4px 16px rgba(16, 185, 129, 0.08)'
                 }}>
-                    <div style={{ fontWeight: 700, marginBottom: 6 }}>🔔 已自动处理日程</div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
-                        <span style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                            {autoSchedulesInfo.created > 0 && <span>新建 {autoSchedulesInfo.created} 条</span>}
-                            {autoSchedulesInfo.updated > 0 && <span>修改 {autoSchedulesInfo.updated} 条</span>}
-                            {autoSchedulesInfo.deleted > 0 && <span>删除 {autoSchedulesInfo.deleted} 条</span>}
-                            {autoSchedulesInfo.completed > 0 && <span>完成 {autoSchedulesInfo.completed} 条</span>}
-                            {(autoSchedulesInfo.created + autoSchedulesInfo.updated + autoSchedulesInfo.deleted + autoSchedulesInfo.completed) === 0 && autoSchedulesInfo.skipped > 0 && (
-                                <span style={{ color: '#92400e' }}>未识别到可执行的日程操作（跳过 {autoSchedulesInfo.skipped} 条）</span>
-                            )}
-                            {(autoSchedulesInfo.created + autoSchedulesInfo.updated + autoSchedulesInfo.deleted + autoSchedulesInfo.completed) > 0 && autoSchedulesInfo.skipped > 0 && (
-                                <span style={{ color: '#92400e' }}>跳过 {autoSchedulesInfo.skipped} 条</span>
-                            )}
-                        </span>
-                        <button
-                            className="btn btn-sm btn-outline"
-                            onClick={() => navigate('/schedule')}
-                        >
-                            去查看
-                        </button>
-                    </div>
+                    {autoSchedulesInfo.suggestions?.map((item,i) =>
+                        <p key={i}>{String(item?.title || item?.action || '')} {String(item?.start_time || '')}</p>)}
+                    {autoSchedulesInfo.message && <p>{autoSchedulesInfo.message}</p>}
+                    {canUse('ai') && <button className="btn btn-sm btn-outline" disabled={autoSchedulesInfo.busy}
+                        onClick={async () => {
+                            const content = autoSchedulesInfo.content
+                            setAutoSchedulesInfo({content,busy:true})
+                            try {
+                                const res = await api.post('/ai/extract-schedules',{transcript:content})
+                                const suggestions = res.data?.suggestions || []
+                                setAutoSchedulesInfo(prev => prev?.content === content ? {content,suggestions,
+                                    message:suggestions.length ? '以下为建议，尚未写入' : '未识别到日程'} : prev)
+                            } catch (error) {
+                                setAutoSchedulesInfo(prev => prev?.content === content ? {content,message:error.message} : prev)
+                            }
+                        }}>提取日程建议</button>}
+                    <button className="btn btn-sm btn-outline" onClick={() => navigate('/schedule')}>手动管理日程</button>
                 </div>
             )}
-
 
             {recentNotes.length > 0 && (
                 <div className="home-recent">

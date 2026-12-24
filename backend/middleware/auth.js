@@ -1,27 +1,20 @@
 const jwt = require('jsonwebtoken');
-
-const JWT_SECRET = process.env.JWT_SECRET || 'quicknote_secret_2024';
-
-function authMiddleware(req, res, next) {
-    const authHeader = req.headers.authorization;
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-        return res.status(401).json({ code: 401, message: '未登录' });
-    }
-    try {
-        const token = authHeader.split(' ')[1];
-        const decoded = jwt.verify(token, JWT_SECRET);
-        req.user = decoded;
-        next();
-    } catch (e) {
-        return res.status(401).json({ code: 401, message: 'Token 无效或已过期' });
-    }
+const db = require('../db');
+const { secret: JWT_SECRET } = require('../config');
+const find = db.prepare('SELECT id, username, nickname, avatar, created_at, role, ai_enabled, voice_enabled, upload_enabled, token_version FROM users WHERE id=? AND disabled=0');
+function current(id, version) {
+    const user = find.get(id);
+    return user && user.token_version === version ? user : null;
 }
-
-function adminMiddleware(req, res, next) {
-    if (req.user.role !== 'admin') {
-        return res.status(403).json({ code: 403, message: '无权限' });
-    }
+function authMiddleware(req, res, next) {
+    try {
+        const token = jwt.verify(/^Bearer ([^ ]+)$/.exec(req.headers.authorization)?.[1], JWT_SECRET, { algorithms: ['HS256'] });
+        if (!token.scope) req.user = current(token.id, token.v);
+    } catch {}
+    if (!req.user) return res.status(401).json({ code: 401, message: '请重新登录' });
     next();
 }
-
-module.exports = { authMiddleware, adminMiddleware, JWT_SECRET };
+const allowed = (user, feature) => user.role === 'admin' || user[feature + '_enabled'] === 1;
+const permit = feature => (req, res, next) => allowed(req.user, feature)
+    ? next() : res.status(403).json({ code: 403, message: '未获授权' });
+module.exports = { JWT_SECRET, current, find, authMiddleware, allowed, permit, adminMiddleware: permit('admin') };

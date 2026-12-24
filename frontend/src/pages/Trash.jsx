@@ -1,5 +1,5 @@
 /**
- * 回收站页面 - 已删除的笔记保留30天可恢复
+ * 回收站页面 - 未永久清理前可恢复
  */
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -45,9 +45,6 @@ export default function Trash() {
     const [confirmDialog, setConfirmDialog] = useState(null)
     const [toast, setToast] = useState('')
 
-    useEffect(() => {
-        loadTrash()
-    }, [])
 
     useEffect(() => {
         if (toast) {
@@ -56,16 +53,18 @@ export default function Trash() {
         }
     }, [toast])
 
-    async function loadTrash() {
-        setLoading(true)
-        try {
-            const res = await api.get('/notes/trash/list')
-            if (res.code === 200) setNotes(res.data || [])
-        } catch (e) {
-            console.error('加载回收站失败:', e)
+    useEffect(() => {
+        async function loadTrash() {
+            try {
+                const res = await api.get('/notes/trash/list')
+                if (res.code === 200) setNotes(res.data || [])
+            } catch (e) {
+                console.error('加载回收站失败:', e)
+            }
+            setLoading(false)
         }
-        setLoading(false)
-    }
+        loadTrash()
+    }, [])
 
     async function handleRestore(id) {
         try {
@@ -160,7 +159,7 @@ export default function Trash() {
                 display: 'flex', alignItems: 'center', gap: 8
             }}>
                 <span style={{ fontSize: 16 }}>💡</span>
-                <span>已删除的笔记将在 <strong>30 天后自动清理</strong>，可在此期间恢复</span>
+                <span>已删除的笔记<strong>30 天后可由管理员清理</strong>，可在此期间恢复</span>
             </div>
 
             {loading ? (
@@ -193,7 +192,7 @@ export default function Trash() {
                                         background: isUrgent ? 'var(--msg-error-bg)' : 'var(--bg-secondary)',
                                         color: isUrgent ? 'var(--danger)' : 'var(--text-muted)'
                                     }}>
-                                        {daysLeft > 0 ? `${daysLeft}天后清理` : '即将清理'}
+                                        {daysLeft > 0 ? `${daysLeft}天后可清理` : '可由管理员清理'}
                                     </span>
                                 </div>
                                 <span className="note-card-time">

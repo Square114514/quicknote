@@ -1,114 +1,16 @@
 const fetch = require('node-fetch');
-const db = require('../db');
+const { ai: config, test } = require('../config');
 
-function getSetting(key) {
-    const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
-    return row ? row.value : '';
-}
-
-// 获取 AI 配置：只使用系统级配置（管理员在后台设置）
-function getAIConfig(userId) {
-    return {
-        provider: getSetting('ai_provider') || 'deepseek',
-        apiKey: getSetting('ai_api_key'),
-        model: getSetting('ai_model') || 'deepseek-chat',
-        baseUrl: getSetting('ai_base_url') || 'https://api.deepseek.com',
-    };
-}
-
-async function callAI(prompt, systemPrompt, userId) {
-    const config = getAIConfig(userId);
-
-    if (!config.apiKey) {
-        return { success: false, message: '未配置 AI API Key，请在"我的"页面中配置你的 API Key' };
-    }
-
-    // 延迟函数
-    const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
-
-    // Coze v3 异步 API 调用（POST /v3/chat → 轮询 /v3/chat/retrieve → /v3/chat/message/list）
-    async function callCozeAPI(config, headers, prompt, userId) {
-        // 1. 发起对话
-        const chatUrl = `${config.baseUrl}/v3/chat`;
-        const chatBody = {
-            bot_id: config.model,
-            user_id: String(userId),
-            stream: false,
-            auto_save_history: true,
-            additional_messages: [
-                { role: 'user', content: prompt, content_type: 'text' }
-            ]
-        };
-
-        const chatRes = await fetch(chatUrl, {
-            method: 'POST',
-            headers,
-            body: JSON.stringify(chatBody),
-            timeout: 30000
-        });
-        const chatData = await chatRes.json();
-
-        if (chatData.code !== 0 || !chatData.data) {
-            return { success: false, message: chatData.msg || 'Coze 发起对话失败' };
-        }
-
-        const chatId = chatData.data.id;
-        const conversationId = chatData.data.conversation_id;
-
-        // 2. 轮询等待完成
-        const retrieveUrl = `${config.baseUrl}/v3/chat/retrieve?chat_id=${chatId}&conversation_id=${conversationId}`;
-        let status = chatData.data.status;
-        let retries = 0;
-        const maxRetries = 30; // 最多等待 60 秒
-
-        while (status !== 'completed' && status !== 'failed' && retries < maxRetries) {
-            await sleep(2000);
-            const pollRes = await fetch(retrieveUrl, { method: 'GET', headers, timeout: 10000 });
-            const pollData = await pollRes.json();
-            if (pollData.code !== 0) {
-                return { success: false, message: pollData.msg || 'Coze 轮询失败' };
-            }
-            status = pollData.data?.status;
-            retries++;
-        }
-
-        if (status === 'failed') {
-            return { success: false, message: 'Coze 对话处理失败' };
-        }
-        if (status !== 'completed') {
-            return { success: false, message: 'Coze 对话超时' };
-        }
-
-        // 3. 获取消息列表
-        const msgUrl = `${config.baseUrl}/v3/chat/message/list?chat_id=${chatId}&conversation_id=${conversationId}`;
-        const msgRes = await fetch(msgUrl, { method: 'GET', headers, timeout: 10000 });
-        const msgData = await msgRes.json();
-
-        if (msgData.code !== 0 || !msgData.data) {
-            return { success: false, message: msgData.msg || 'Coze 获取消息失败' };
-        }
-
-        const answer = msgData.data.find(m => m.role === 'assistant' && m.type === 'answer');
-        if (answer && answer.content) {
-            return { success: true, content: answer.content };
-        }
-
-        return { success: false, message: 'Coze 未返回有效回答' };
-    }
-
+async function callAI(prompt, systemPrompt) {
+    if (test) throw Error('测试禁止真实供应商调用');
+    if (prompt.length + systemPrompt.length > config.input) return { success:false, code:413 };
     try {
         const headers = {
             'Content-Type': 'application/json',
-            'Authorization': `Bearer ${config.apiKey}`
+            'Authorization': `Bearer ${config.key}`
         };
 
-        // Coze 需要特殊处理：异步 API + 轮询
-        if (config.provider === 'coze') {
-            return await callCozeAPI(config, headers, prompt, userId);
-        }
-
-        // OpenAI 兼容接口
-        const url = `${config.baseUrl}/v1/chat/completions`;
+        const url = `${config.base}/v1/chat/completions`;
         const body = {
             model: config.model,
             messages: [
@@ -116,23 +18,23 @@ async function callAI(prompt, systemPrompt, userId) {
                 { role: 'user', content: prompt }
             ],
             temperature: 0.7,
-            max_tokens: 2000
+            max_tokens: config.output
         };
 
         const response = await fetch(url, {
             method: 'POST',
             headers,
             body: JSON.stringify(body),
-            timeout: 60000
+            redirect: 'error', size: 1024 * 1024, signal: AbortSignal.timeout(60000)
         });
         const data = await response.json();
 
-        if (data.choices && data.choices[0]) {
+        if (response.ok && typeof data.choices?.[0]?.message?.content === 'string') {
             return { success: true, content: data.choices[0].message.content };
         }
-        return { success: false, message: data.error?.message || 'AI 返回异常' };
+        return { success: false };
     } catch (e) {
-        return { success: false, message: `AI 调用失败: ${e.message}` };
+        return { success: false };
     }
 }
 

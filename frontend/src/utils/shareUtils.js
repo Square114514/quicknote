@@ -1,3 +1,4 @@
+import qrcode from 'qrcode-generator'
 import { getServerUrl } from '../api'
 
 /** 从链接或纯分享码中解析 code */
@@ -41,7 +42,10 @@ export function buildShareUrl(code) {
 
 /** 二维码图片 URL */
 export function qrCodeImageUrl(text, size = 200) {
-  return `https://api.qrserver.com/v1/create-qr-code/?size=${size}x${size}&data=${encodeURIComponent(text)}`
+  const qr = qrcode(0, 'M')
+  qr.addData(text)
+  qr.make()
+  return qr.createDataURL(Math.max(2, Math.floor(size / (qr.getModuleCount() + 8))))
 }
 
 export function shareTypeLabel(type) {

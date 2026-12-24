@@ -1,10 +1,9 @@
 const Database = require('better-sqlite3');
-const path = require('path');
-const bcrypt = require('bcryptjs');
-
-const DB_PATH = path.join(__dirname, 'quicknote.db');
-const db = new Database(DB_PATH);
-
+const config = require('./config');
+const db = new Database(config.dbPath, { fileMustExist: config.prod });
+if (config.prod && !db.prepare("SELECT 1 FROM sqlite_master WHERE name='users'").get()
+    && require.main?.filename !== require.resolve('./scripts/init-db')) throw Error('不是已有速记通数据库');
+if (db.pragma('user_version', { simple: true }) > 1) throw Error('数据库版本过高');
 // 启用 WAL 模式提升性能
 db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');
@@ -253,35 +252,24 @@ if (!hasIsPinned) {
   db.exec(`CREATE INDEX IF NOT EXISTS idx_notes_user_pinned ON notes(user_id, is_pinned);`);
 }
 
-// 启动时清理超过30天的已删除笔记（自动清理回收站）
-try {
-  const cleaned = db.prepare(`DELETE FROM notes WHERE deleted_at IS NOT NULL AND datetime(deleted_at) <= datetime('now', '-30 days')`).run();
-  if (cleaned.changes > 0) {
-    console.log(`🗑️  自动清理回收站：删除 ${cleaned.changes} 条超过30天的笔记`);
+db.transaction(() => {
+  if (db.pragma('user_version', { simple: true }) === 1) return;
+  const columns = db.pragma('table_info(users)').map(c => c.name);
+  for (const name of ['disabled','token_version','ai_enabled','voice_enabled','upload_enabled']) {
+    if (!columns.includes(name)) db.exec(`ALTER TABLE users ADD COLUMN ${name} INTEGER NOT NULL DEFAULT 0`);
   }
-} catch (e) {
-  console.error('清理回收站失败:', e.message);
-}
+  db.exec(`
+    CREATE TABLE cost_log (
+      user_id INTEGER, kind TEXT, request_id TEXT, day TEXT, started INTEGER,
+      units INTEGER, status TEXT, PRIMARY KEY(user_id,kind,request_id)
+    );
+    CREATE INDEX cost_day ON cost_log(kind,day);
+    CREATE INDEX cost_started ON cost_log(kind,started);
+    CREATE INDEX IF NOT EXISTS idx_schedules_user ON schedules(user_id);
+    PRAGMA user_version=1;
+  `);
+}).immediate();
 
-// 初始化默认管理员（如果不存在）
-const adminExists = db.prepare('SELECT id FROM users WHERE username = ?').get('admin');
-if (!adminExists) {
-  const hash = bcrypt.hashSync('admin123', 10);
-  db.prepare('INSERT INTO users (username, password_hash, role, nickname) VALUES (?, ?, ?, ?)').run('admin', hash, 'admin', '系统管理员');
-}
-
-// 强制更新 AI 提供商（API Key 从环境变量读取，不再硬编码）
-const forceUpdateSettings = [
-  ['ai_provider', process.env.AI_PROVIDER || 'deepseek'],
-  ['ai_model', process.env.AI_MODEL || 'deepseek-chat'],
-  ['ai_base_url', process.env.AI_BASE_URL || 'https://api.deepseek.com'],
-  ['ai_api_key', process.env.AI_API_KEY || ''],
-];
-const replaceSetting = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
-for (const [k, v] of forceUpdateSettings) {
-  replaceSetting.run(k, v);
-}
-// 仅在不存在时初始化（不覆盖用户已设置的值）
 const defaultSettings = [
   ['app_name', 'QuickNote 速记通'],
 ];

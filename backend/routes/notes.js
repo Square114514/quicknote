@@ -168,7 +168,7 @@ router.get('/', (req, res) => {
         const notes = db.prepare(sql).all(...params);
         res.json({ code: 200, data: notes });
     } catch (e) {
-        res.json({ code: 500, message: e.message });
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 
@@ -182,7 +182,7 @@ router.post('/', (req, res) => {
         const note = db.prepare('SELECT * FROM notes WHERE id = ?').get(result.lastInsertRowid);
         res.json({ code: 200, message: '创建成功', data: note });
     } catch (e) {
-        res.json({ code: 500, message: e.message });
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 
@@ -199,7 +199,7 @@ router.get('/trash/list', (req, res) => {
         `).all(req.user.id);
         res.json({ code: 200, data: notes });
     } catch (e) {
-        res.json({ code: 500, message: e.message });
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 
@@ -212,7 +212,7 @@ router.put('/trash/:id/restore', (req, res) => {
         const restored = db.prepare('SELECT * FROM notes WHERE id = ?').get(req.params.id);
         res.json({ code: 200, message: '恢复成功', data: restored });
     } catch (e) {
-        res.json({ code: 500, message: e.message });
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 
@@ -222,7 +222,7 @@ router.delete('/trash/empty/all', (req, res) => {
         const result = db.prepare('DELETE FROM notes WHERE user_id = ? AND deleted_at IS NOT NULL').run(req.user.id);
         res.json({ code: 200, message: `已清空回收站，共删除 ${result.changes} 条笔记` });
     } catch (e) {
-        res.json({ code: 500, message: e.message });
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 
@@ -234,7 +234,7 @@ router.delete('/trash/:id', (req, res) => {
         db.prepare('DELETE FROM notes WHERE id = ?').run(req.params.id);
         res.json({ code: 200, message: '已彻底删除' });
     } catch (e) {
-        res.json({ code: 500, message: e.message });
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 
@@ -249,7 +249,7 @@ router.get('/templates/list', (req, res) => {
         `).all();
         res.json({ code: 200, data: templates });
     } catch (e) {
-        res.json({ code: 500, message: e.message });
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 
@@ -261,7 +261,7 @@ router.post('/templates/:id/use', (req, res) => {
         db.prepare('UPDATE templates SET usage_count = usage_count + 1 WHERE id = ?').run(req.params.id);
         res.json({ code: 200, data: template });
     } catch (e) {
-        res.json({ code: 500, message: e.message });
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 
@@ -289,7 +289,7 @@ router.get('/:id/versions', (req, res) => {
         `).all(req.params.id, req.user.id);
         res.json({ code: 200, data: versions });
     } catch (e) {
-        res.json({ code: 500, message: e.message });
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 
@@ -304,7 +304,7 @@ router.post('/:id/versions', (req, res) => {
         const version = createNoteVersion(note, triggerType, { force: triggerType === 'manual' });
         res.json({ code: 200, message: '版本已保存', data: version });
     } catch (e) {
-        res.json({ code: 500, message: e.message });
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 
@@ -315,7 +315,7 @@ router.get('/:id', (req, res) => {
         if (!note) return res.json({ code: 404, message: '笔记不存在' });
         res.json({ code: 200, data: note });
     } catch (e) {
-        res.json({ code: 500, message: e.message });
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 
@@ -456,7 +456,7 @@ router.get('/:id/export', async (req, res) => {
 
         return res.json({ code: 400, message: '不支持的导出格式' });
     } catch (e) {
-        return res.json({ code: 500, message: e.message });
+        return res.json({ code: 500, message: '处理失败' });
     }
 });
 
@@ -491,7 +491,7 @@ router.put('/:id', (req, res) => {
         if (updated.conflict) return res.status(409).json({ code: 409, message: '版本已变化', data: updated.conflict });
         res.json({ code: 200, message: '更新成功', data: updated });
     } catch (e) {
-        res.json({ code: 500, message: e.message });
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 
@@ -506,7 +506,7 @@ router.delete('/:id', (req, res) => {
         db.prepare('UPDATE notes SET revision=revision+1, deleted_at = CURRENT_TIMESTAMP WHERE id = ?').run(req.params.id);
         res.json({ code: 200, message: '已移至回收站，30天内可恢复' });
     } catch (e) {
-        res.json({ code: 500, message: e.message });
+        res.json({ code: 500, message: '处理失败' });
     }
 });
 // 全量备份：导出所有笔记
@@ -534,7 +534,7 @@ router.get('/backup/all', async (req, res) => {
     res.send(jsonContent);
 
   } catch (err) {
-    console.error(err);
+
     res.status(500).json({ code: 500, message: '备份失败' });
   }
 });
@@ -571,7 +571,7 @@ router.post('/backup/restore', async (req, res) => {
     res.json({ code: 200, message: `恢复成功，共导入 ${count} 条笔记` });
 
   } catch (err) {
-    console.error(err);
+
     res.status(500).json({ code: 500, message: '恢复失败' });
   }
 });

@@ -1,14 +1,5 @@
-//cd backend && npm test -- ai.routes.test.js
-/*
-可以按这个口径汇报，偏“结果 + 风险控制 + 可落地”：
-
-本次我给 ai.js 补了一套接口级自动化测试，核心目标是验证 AI 路由在真实 HTTP 调用下的稳定性，而不是只测单个函数。
-测试覆盖了五个维度：鉴权与配额、AI 生成结果解析、语音抽取日程落库、用户设置读写、文件上传解析。
-重点校验了多个边界场景：比如未登录拦截、免费额度耗尽拦截、AI 返回非 JSON 的兜底处理、低置信度日程过滤、重复日程去重等。
-测试采用“真实 Express 路由 + 数据库 + AI 服务 stub”的方式，既保证了接口链路真实性，也避免外部模型波动导致不稳定。
-每个子用例都做了数据清理，确保 可重复执行、互不干扰，适合后续接入 CI 持续回归。
-当前这组用例通过后，可以有效降低 AI 功能改动引入回归的风险，特别是对“解析失败、数据落库、权限配额”这三类线上高风险点有直接保护。
-*/
+process.env.NODE_ENV = 'test';
+// 使用独立数据库和模拟模型验证授权、额度、建议输出及上传解析。
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');
@@ -20,20 +11,6 @@ const aiRouter = require('../routes/ai');
 const aiService = require('../services/aiService');
 const { JWT_SECRET } = require('../middleware/auth');
 
-/**
- * AI 路由接口测试
- *
- * 覆盖目标：
- * 1) 鉴权与配额：未登录拦截、免费额度查询、额度耗尽拦截。
- * 2) 生成类接口：summarize/classify/extract-todos/plan-schedule/mindmap/knowledge-graph。
- * 3) 语音抽取日程：参数校验、成功落库、低置信与空标题过滤、重复数据去重。
- * 4) 用户设置与提醒：AI 设置读写、24 小时提醒过滤。
- * 5) 文件能力：upload-base64 的 txt 解析与非法后缀拦截。
- *
- * 说明：
- * - 使用真实 Express 路由 + 测试数据库，AI 服务方法采用 stub，避免外部模型调用不稳定。
- * - 每个子测试会清理用户相关数据，确保用例独立且可重复执行。
- */
 const originalAiService = {
   summarize: aiService.summarize,
   classify: aiService.classify,
@@ -53,7 +30,7 @@ function buildApp() {
 }
 
 function authHeader(userId, role = 'user') {
-  const token = jwt.sign({ id: userId, role }, JWT_SECRET);
+  const token = jwt.sign({ v: 0, id: userId, role }, JWT_SECRET);
   return { Authorization: `Bearer ${token}` };
 }
 
@@ -97,6 +74,8 @@ test('AI routes should work as expected', async (t) => {
     content: JSON.stringify({ nodes: [{ id: 'n1' }], edges: [] }),
   });
 
+  Object.assign(require('../config').ai,{enabled:true,key:'mock',day:100,month:100,rate:30});
+  db.prepare('UPDATE users SET ai_enabled=1,upload_enabled=1 WHERE id=?').run(userId);
   const app = buildApp();
   const server = createServer(app);
   await new Promise((resolve) => server.listen(0, resolve));
@@ -104,6 +83,7 @@ test('AI routes should work as expected', async (t) => {
   const baseUrl = `http://127.0.0.1:${address.port}`;
 
   const cleanupUserData = () => {
+    db.prepare('DELETE FROM cost_log').run();
     db.prepare('DELETE FROM ai_usage WHERE user_id = ?').run(userId);
     db.prepare('DELETE FROM schedules WHERE user_id = ?').run(userId);
     db.prepare('DELETE FROM user_settings WHERE user_id = ?').run(userId);
@@ -127,12 +107,12 @@ test('AI routes should work as expected', async (t) => {
     assert.equal(body.code, 401);
   });
 
-  // 配额查询：普通用户默认免费额度为 5 次。
-  await t.test('GET /usage should return default free quota', async () => {
+  // 配额查询：授权用户每日默认额度为 10 次。
+  await t.test('GET /usage should return daily quota', async () => {
     const body = await request(baseUrl, 'GET', '/api/ai/usage', null, authHeader(userId));
     assert.equal(body.code, 200);
     assert.equal(body.data.used, 0);
-    assert.equal(body.data.limit, 5);
+    assert.equal(body.data.limit, 10);
     assert.equal(body.data.role, 'user');
   });
 
@@ -163,13 +143,9 @@ test('AI routes should work as expected', async (t) => {
     assert.equal(usage, 1);
   });
 
-  // 免费额度耗尽后，AI 能力应被拦截并返回升级提示。
-  await t.test('quota limit should block free users', async () => {
+  await t.test('daily budget blocks calls', async () => {
     cleanupUserData();
-    const insertUsage = db.prepare('INSERT INTO ai_usage (user_id, action) VALUES (?, ?)');
-    for (let i = 0; i < 5; i += 1) {
-      insertUsage.run(userId, 'summarize');
-    }
+    for (let i=0;i<10;i++) require('../costs').reserve(require('../middleware/auth').find.get(userId),'ai',String(i)).finish(true);
     const body = await request(
       baseUrl,
       'POST',
@@ -177,8 +153,7 @@ test('AI routes should work as expected', async (t) => {
       { content: '分类内容' },
       authHeader(userId)
     );
-    assert.equal(body.code, 403);
-    assert.equal(body.data.needUpgrade, true);
+    assert.equal(body.code, 402);
   });
 
   // extract-todos：校验对 ```json 包裹字符串的清洗与 JSON 解析。
@@ -223,23 +198,15 @@ test('AI routes should work as expected', async (t) => {
     assert.equal(body.code, 400);
   });
 
-  // extract-schedules：验证创建、跳过（低置信/空标题）与二次请求去重逻辑。
-  await t.test('POST /extract-schedules should create schedules and skip invalid items', async () => {
+  await t.test('schedule suggestions never create rows', async () => {
     cleanupUserData();
-    const payload = { transcript: '明天晨会', note_id: '' };
-    const first = await request(baseUrl, 'POST', '/api/ai/extract-schedules', payload, authHeader(userId));
-    assert.equal(first.code, 200);
-    assert.equal(first.data.created.length, 1);
-    assert.equal(first.data.skipped.length, 2);
-
-    const second = await request(baseUrl, 'POST', '/api/ai/extract-schedules', payload, authHeader(userId));
-    assert.equal(second.code, 200);
-    assert.equal(second.data.created.length, 0);
-    assert.ok(second.data.skipped.some((s) => s.reason === 'dedup'));
+    const body = await request(baseUrl,'POST','/api/ai/extract-schedules',{transcript:'晨会'},authHeader(userId));
+    assert.equal(body.data.suggestions[0].title,'晨会');
+    assert.equal(db.prepare('SELECT count(*) n FROM schedules').get().n,0);
   });
 
-  // extract-schedules：验证 create / update / delete / complete 分发与 invalid_target 跳过。
-  await t.test('POST /extract-schedules should dispatch CRUD operations', async () => {
+  // extract-schedules：模型返回操作也不能修改日程。
+  await t.test('POST /extract-schedules must not execute CRUD operations', async () => {
     cleanupUserData();
     const insert = db.prepare(
       `INSERT INTO schedules (user_id, title, start_time, status, source)
@@ -270,19 +237,8 @@ test('AI routes should work as expected', async (t) => {
         authHeader(userId)
       );
       assert.equal(body.code, 200);
-      assert.equal(body.data.created.length, 1);
-      assert.equal(body.data.created[0].title, '健身');
-      assert.equal(body.data.updated.length, 1);
-      assert.equal(body.data.updated[0].id, id1);
-      assert.equal(body.data.updated[0].start_time, '2099-01-01 15:00');
-      assert.equal(body.data.deleted.length, 1);
-      assert.equal(body.data.deleted[0].id, id2);
-      assert.equal(body.data.completed.length, 1);
-      assert.equal(body.data.completed[0].id, id3);
-      assert.equal(body.data.completed[0].status, 'done');
-      assert.ok(body.data.skipped.some((s) => s.reason === 'invalid_target'));
-
-      assert.equal(db.prepare('SELECT id FROM schedules WHERE id = ?').get(id2), undefined);
+      assert.equal(body.data.suggestions.length,5);
+      assert.deepEqual(db.prepare('SELECT id FROM schedules WHERE status=? ORDER BY id').all('pending').map(row=>row.id),[id1,id2,id3]);
     } finally {
       aiService.processScheduleCommands = prevStub;
     }
@@ -324,26 +280,12 @@ test('AI routes should work as expected', async (t) => {
     assert.deepEqual(ok.data.graph.nodes, [{ id: 'n1' }]);
   });
 
-  // settings：先读系统默认，再验证用户级配置写入与读取覆盖。
-  await t.test('GET/PUT /settings should read and save user settings', async () => {
-    cleanupUserData();
-    const before = await request(baseUrl, 'GET', '/api/ai/settings', null, authHeader(userId));
-    assert.equal(before.code, 200);
-    assert.equal(before.data.sys_ai_provider, 'deepseek');
-
-    const saved = await request(
-      baseUrl,
-      'PUT',
-      '/api/ai/settings',
-      { ai_provider: 'mock-provider', ai_model: 'mock-model' },
-      authHeader(userId)
-    );
-    assert.equal(saved.code, 200);
-
-    const after = await request(baseUrl, 'GET', '/api/ai/settings', null, authHeader(userId));
-    assert.equal(after.code, 200);
-    assert.equal(after.data.ai_provider, 'mock-provider');
-    assert.equal(after.data.ai_model, 'mock-model');
+  await t.test('settings cannot expose or override provider', async () => {
+    const headers = authHeader(userId);
+    const write = await request(baseUrl,'PUT','/api/ai/settings',{ai_base_url:'https://invalid.example'},headers);
+    assert.equal(write.code,403);
+    const read = await request(baseUrl,'GET','/api/ai/settings',null,headers);
+    assert.deepEqual(read.data,{configured:true});
   });
 
   // reminders：仅返回未来 24 小时内、状态为 pending 的提醒项。

@@ -1,14 +1,9 @@
 {
     "appId": "com.quicknote.app",
-    "appName": "QuickNote 速记通",
+    "appName": "QuickNote \u901f\u8bb0\u901a",
     "webDir": "dist",
     "server": {
-        "cleartext": true,
-        "allowNavigation": [
-            "192.168.*.*",
-            "10.*.*.*",
-            "172.16.*.*"
-        ]
+        "cleartext": false
     },
     "plugins": {
         "CapacitorHttp": {

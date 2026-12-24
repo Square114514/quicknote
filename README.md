@@ -13,7 +13,7 @@
 
 在仓库根目录使用 Node.js 和 pnpm。当前开发环境为 Node.js 24 和 pnpm 12，以下命令适用于 WSL / Bash。
 
-> 请在可信的开发环境中运行。后端默认监听所有网络接口的 3001 端口，且将仓库根目录挂载到 `/admin-assets`，可能暴露数据库和附件。请限制端口访问。对外开放前应收窄静态文件目录、更换默认管理员凭据并设置独立的 `JWT_SECRET`。
+> 开发环境可监听局域网，需在 ORIGINS 中显式加入调试来源。生产环境请按照 [部署手册](DEPLOYMENT.md) 配置，不要公开 3001 端口。
 
 ```bash
 pnpm install --frozen-lockfile
@@ -24,7 +24,7 @@ pnpm dev
 2. 在登录页选择「注册」，创建本地账号。基本笔记和日程功能无需 AI 密钥。
 3. 新建一条笔记，等保存完成后刷新页面，确认内容仍在。再点击「保存当前版本」，从「历史版本」查看快照。
 
-开发时，浏览器请求同源的 `/api`，由 [Vite](frontend/vite.config.js) 转发到 `http://localhost:3001`。直接访问 3001 端口看到「前端尚未构建」时，可以继续使用 5173 开发页。
+开发时，浏览器请求同源的 `/api`，由 [Vite](frontend/vite.config.js) 转发到 `http://localhost:3001`。
 
 ### 使用后端托管构建产物
 
@@ -44,15 +44,14 @@ Express 会从 `frontend/dist` 提供 [Web 应用](http://localhost:3001/)，[�
 | 变量 | 用途 |
 | --- | --- |
 | `JWT_SECRET` | 登录令牌的签名密钥，建议使用独立生成的随机值 |
-| `CORS_ORIGIN` | 允许跨域请求的前端来源，例如 `http://localhost:5173` |
+| `ORIGINS` | 允许跨域请求的前端来源，例如 `http://localhost:5173` |
 | `AI_API_KEY` | 模型服务的 API 密钥 |
-| `AI_PROVIDER` | 服务提供商，默认 `deepseek` |
 | `AI_BASE_URL` | 服务地址，默认 `https://api.deepseek.com` |
 | `AI_MODEL` | 模型名称，默认 `deepseek-chat` |
 
-[数据库初始化逻辑](backend/db.js) 每次启动都会用环境变量或默认值覆盖数据库中的上述四项 AI 配置。需要长期保留的设置请写入后端环境。调用 AI 时，相关文本会发送到所配置的服务。
+服务默认关闭，设置服务器开关、密钥、全站日/月预算后，还需管理员为普通用户单独授权。模型请求将包含用户选择的文本或笔记片段。详见 [配置示例](backend/.env.example)。旧库中的密钥不再用于请求。开发环境未指定 JWT_SECRET 时，重启将使旧会话失效。
 
-后端首次启动时自动初始化 SQLite。备份前先停止后端，一并保存 `backend/quicknote.db`、同目录下仍存在的 `quicknote.db-wal` 和 `quicknote.db-shm`，以及附件目录 `backend/uploads/`。
+开发环境首次启动时自动建库。使用 `read -rs password; printf '%s' "$password" | node backend/scripts/init-admin.js 管理员用户名; unset password` 初始化独立管理员。生产环境须显式建库或迁移。
 
 ## Android 联调
 
@@ -66,9 +65,9 @@ pnpm android:open
 
 在 Android Studio 中选择设备并运行。修改 Web 代码后，重新构建并同步资源。同步本身不会生成 APK。
 
-- 在手机登录页打开「服务器地址」，填写手机可访问的后端地址，例如 `http://192.168.1.20:3001`。替换为实际地址，末尾不要加 `/api`。
+- 在手机登录页填写手机可访问的 HTTPS 站点，例如 `https://notes.example.com`，末尾不加 `/api`。
 - 在 WSL 中运行后端时，先用手机浏览器打开该地址的 `/admin` 验证连通性。手机上的 `localhost` 指向手机自身，WSL 内部地址也可能无法从局域网访问。
-- [客户端请求配置](frontend/src/api.js) 中的默认地址与开发机器有关。Web 端普通 API 请求始终走同源 `/api`，生成分享链接时则会使用服务器地址。跨设备分享前，确认接收方能打开链接中的地址。
+- Android 构建可设置 `VITE_SERVER_URL`。Web 使用同源 `/api`。
 
 ## 开发与测试
 
@@ -84,22 +83,7 @@ pnpm android:open
 
 ### 隔离运行后端测试
 
-`pnpm test` 和 `pnpm test:backend` 都会调用后端测试。数据库路径由 `backend/db.js` 所在目录决定，附件测试也会写入上传目录。已有本地数据时，请使用下面的 Bash 命令，仅复制源码和测试，复用已安装的依赖。
-
-```bash
-(
-  set -eu
-  work=$(mktemp -d)
-  trap 'rm -rf -- "$work"' EXIT
-  cp -R backend/{package.json,*.js,middleware,routes,services,tests} "$work/"
-  ln -s "$PWD/backend/node_modules" "$work/node_modules"
-  mkdir "$work/uploads"
-  cd "$work"
-  env -i PATH="$PATH" HOME="$work" NODE_ENV=test node --test --test-concurrency=1 tests/*.test.js
-)
-```
-
-只测一个模块时，可将最后的 `tests/*.test.js` 换成 `tests/schedules.routes.test.js`。临时目录在子 Shell 退出时自动清理。
+在根目录执行 `pnpm test:backend`。测试自动使用独立临时数据库和上传目录，不读取项目环境文件。
 
 ## 源码导航
 

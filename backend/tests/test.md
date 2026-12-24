@@ -22,7 +22,7 @@ txt 上传与大小格式化
 临时附件列表、统计
 描述更新、删除
 无效 noteId 404
-query token 预览文件
+拒绝 URL 登录令牌，使用认证头或媒体访问票据
 白盒测试（校验 DB / 磁盘 / 内部分支）
 笔记
 
@@ -41,8 +41,6 @@ query token 预览文件
 不支持扩展名被 multer 拒绝
 运行方式
 
-cd backend
-# 仅跑新功能测试（推荐）
-node --test tests/notes.new-features.test.js tests/attachments.new-features.test.js
-# 或跑全部（含原有 ai/schedules；并行时可能偶发 db 初始化冲突）
-npm test
+在仓库根目录执行 `pnpm test:backend`。每个测试进程使用独立临时数据库和上传目录。
+`backend/tests/security.test.js` 覆盖授权、费用并发、语音代理、分享撤销和附件隔离。
+`bash deploy/scripts/check.sh` 演练模拟旧库迁移、进程重启、备份恢复和失败切换。

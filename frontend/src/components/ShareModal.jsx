@@ -8,26 +8,43 @@ export default function ShareModal({ type, resourceId, title, onClose }) {
   const [shareData, setShareData] = useState(null)
   const [copied, setCopied] = useState(false)
 
-  useEffect(() => {
-    createShare()
-  }, [type, resourceId])
+  const [retry, setRetry] = useState(0)
 
-  async function createShare() {
+  function createShare() {
     setLoading(true)
     setError('')
-    try {
-      const path = type === 'schedule' ? `/share/schedule/${resourceId}` : `/share/note/${resourceId}`
-      const res = await api.post(path)
-      if (res.code === 200) {
-        const shortUrl = buildShareUrl(res.data.code)
-        setShareData({ ...res.data, shortUrl, shareUrl: shortUrl })
-      } else {
-        setError(res.message || '生成分享失败')
+    setRetry(n => n+1)
+  }
+
+  useEffect(() => {
+    let active = true
+    async function load() {
+      try {
+        const path = type === 'schedule' ? `/share/schedule/${resourceId}` : `/share/note/${resourceId}`
+        const res = await api.post(path)
+        if (!active) return
+        if (res.code === 200) {
+          const shortUrl = buildShareUrl(res.data.code)
+          setShareData({ ...res.data, shortUrl, shareUrl: shortUrl })
+        } else {
+          setError(res.message || '生成分享失败')
+        }
+      } catch {
+        if (active) setError('网络错误，请重试')
       }
-    } catch {
-      setError('网络错误，请重试')
+      if (active) setLoading(false)
     }
-    setLoading(false)
+    load()
+    return () => { active = false }
+  }, [type, resourceId, retry])
+
+  async function revoke() {
+    if (!window.confirm('撤销该内容的全部分享链接？')) return
+    try {
+      const res = await api.delete(`/share/${type}/${resourceId}`)
+      if (res.code === 200) return onClose()
+    } catch { /* 显示统一失败提示 */ }
+    setError('撤销失败，请重试')
   }
 
   async function copyLink() {
@@ -80,6 +97,7 @@ export default function ShareModal({ type, resourceId, title, onClose }) {
 
         {!loading && shareData && (
           <div className="share-modal-body">
+            <button className="btn btn-sm btn-outline" onClick={revoke}>撤销全部分享</button>
             <div className="share-qr-wrap">
               <img
                 src={qrCodeImageUrl(shareData.shortUrl, 180)}

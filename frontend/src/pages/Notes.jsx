@@ -21,7 +21,7 @@ function BackupMenu() {
   const handleBackup = async () => {
     try {
       const token = localStorage.getItem('token')
-      const res = await fetch('/api/notes/backup/all', {
+      const res = await fetch(`${api.defaults.baseURL}/notes/backup/all`, {
         method: 'GET',
         headers: token ? { Authorization: `Bearer ${token}` } : {}
       })
@@ -41,7 +41,7 @@ function BackupMenu() {
       window.URL.revokeObjectURL(url)
 
       alert('备份成功！文件已下载')
-    } catch (err) {
+    } catch {
       alert('备份失败：请先登录后重试')
     } finally {
       setMenuOpen(false)
@@ -58,7 +58,7 @@ function BackupMenu() {
       const token = localStorage.getItem('token')
       const text = await file.text()
       const backupData = JSON.parse(text)
-      const res = await fetch('/api/notes/backup/restore', {
+      const res = await fetch(`${api.defaults.baseURL}/notes/backup/restore`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -69,7 +69,7 @@ function BackupMenu() {
       const data = await res.json()
       alert(data.message)
       window.location.reload()
-    } catch (err) {
+    } catch {
       alert('恢复失败：文件格式错误')
     } finally {
       setRestoring(false)
@@ -190,34 +190,36 @@ export default function Notes() {
     const categories = ['全部', '未分类', '工作', '学习', '生活', '灵感', '待办']
     const editableCategories = ['未分类', '工作', '学习', '生活', '灵感', '待办']
 
-    useEffect(() => { loadNotes() }, [category, search, sortBy])
-    useEffect(() => { loadTemplates() }, [])
+    const [revision, setRevision] = useState(0)
     useEffect(() => { localStorage.setItem('notes_sort', sortBy) }, [sortBy])
-
-    async function loadNotes() {
-        try {
-            const params = { sort: sortBy }
-            if (category !== '全部') params.category = category
-            if (search) params.search = search
-            const res = await api.get('/notes', { params })
-            if (res.code === 200) setNotes(res.data)
-        } catch { }
-    }
+    useEffect(() => {
+        const controller = new AbortController()
+        const params = { sort: sortBy }
+        if (category !== '全部') params.category = category
+        if (search) params.search = search
+        api.get('/notes', { params, signal: controller.signal }).then(res => {
+            if (res.code === 200 && !controller.signal.aborted) setNotes(res.data)
+        }).catch(() => { /* 保留当前列表 */ })
+        return () => controller.abort()
+    }, [category, search, sortBy, revision])
 
     async function togglePin(e, note) {
         e.stopPropagation()
         try {
             const res = await api.put(`/notes/${note.id}`, { is_pinned: !note.is_pinned })
-            if (res.code === 200) loadNotes()
-        } catch { }
+            if (res.code === 200) setRevision(n => n + 1)
+        } catch { /* 保留当前状态 */ }
     }
 
-    async function loadTemplates() {
-        try {
-            const res = await api.get('/notes/templates/list')
-            if (res.code === 200) setTemplates(res.data || [])
-        } catch { }
-    }
+    useEffect(() => {
+        async function loadTemplates() {
+            try {
+                const res = await api.get('/notes/templates/list')
+                if (res.code === 200) setTemplates(res.data || [])
+            } catch { /* 保留当前状态 */ }
+        }
+        loadTemplates()
+    }, [])
 
     function openCreate(template = null) {
         if (template) {
@@ -253,7 +255,7 @@ export default function Notes() {
                 setSelectedTplId(null)
                 navigate(`/notes/${res.data.id}`)
             }
-        } catch { }
+        } catch { /* 保留当前状态 */ }
     }
 
     return (

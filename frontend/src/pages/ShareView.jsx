@@ -26,8 +26,19 @@ export default function ShareView() {
 
   useEffect(() => {
     if (codeFromUrl) {
-      setLinkInput(codeFromUrl)
-      loadShare(codeFromUrl)
+      const controller = new AbortController()
+      api.get('/share/preview/' + encodeURIComponent(codeFromUrl),{signal:controller.signal}).then(res => {
+        if (controller.signal.aborted) return
+        setLinkInput(codeFromUrl)
+        setShare(res.code === 200 ? res.data : null)
+        setShareCode(res.code === 200 ? codeFromUrl : '')
+        setMessage(res.code === 200 ? '' : res.message || '分享不可用')
+      }).catch(error => {
+        if (!controller.signal.aborted) setMessage(error.message)
+      }).finally(() => {
+        if (!controller.signal.aborted) setLoading(false)
+      })
+      return () => controller.abort()
     }
   }, [codeFromUrl])
 
