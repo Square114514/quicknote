@@ -515,12 +515,13 @@ router.get('/backup/all', async (req, res) => {
     const userId = req.user.id;
 
     const allNotes = db.prepare(`
-      SELECT id, title, content, category, tags, created_at, updated_at
+      SELECT id, title, content, category, tags, summary, is_pinned, is_voice, deleted_at, created_at, updated_at
       FROM notes
       WHERE user_id = ?
     `).all(userId);
 
     const backupData = {
+      formatVersion: 2,
       backupTime: new Date().toISOString(),
       userId: userId,
       notes: allNotes
@@ -543,36 +544,11 @@ router.get('/backup/all', async (req, res) => {
 router.post('/backup/restore', async (req, res) => {
   try {
     const userId = req.user.id;
-    const { backupData } = req.body;
-
-    if (!backupData || !backupData.notes || !Array.isArray(backupData.notes)) {
-      return res.status(400).json({ code: 400, message: '备份格式不正确' });
-    }
-
-    const insertStmt = db.prepare(`
-      INSERT INTO notes (user_id, title, content, category, tags, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `);
-
-    let count = 0;
-    for (const note of backupData.notes) {
-      insertStmt.run(
-        userId,
-        note.title || '无标题',
-        note.content || '',
-        note.category || '',
-        note.tags || '',
-        note.created_at || new Date().toISOString(),
-        note.updated_at || new Date().toISOString()
-      );
-      count++;
-    }
-
-    res.json({ code: 200, message: `恢复成功，共导入 ${count} 条笔记` });
-
-  } catch (err) {
-
-    res.status(500).json({ code: 500, message: '恢复失败' });
+    const { backupData, preview } = req.body;
+    const data = require('../backup')(db, userId, backupData, preview === true);
+    res.json({ code: 200, data, message: `${preview ? '预计导入' : '已导入'} ${data.count} 条，其中回收站 ${data.deleted} 条，跳过重复 ${data.skipped} 条` });
+  } catch {
+    res.status(400).json({ code: 400, message: '无法导入，请检查备份格式和版本。未写入任何笔记。' });
   }
 });
 module.exports = router;

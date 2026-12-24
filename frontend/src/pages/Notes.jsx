@@ -51,26 +51,20 @@ function BackupMenu() {
   const handleRestore = async (e) => {
     const file = e.target.files[0]
     if (!file) return
-    if (!window.confirm('确定要从备份恢复笔记吗？')) return
+
 
     try {
       setRestoring(true)
-      const token = localStorage.getItem('token')
-      const text = await file.text()
-      const backupData = JSON.parse(text)
-      const res = await fetch(`${api.defaults.baseURL}/notes/backup/restore`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {})
-        },
-        body: JSON.stringify({ backupData })
-      })
-      const data = await res.json()
-      alert(data.message)
+      const backupData = JSON.parse(await file.text())
+      const url = '/notes/backup/restore'
+      const preview = await api.post(url, { backupData, preview: true })
+      if (!preview.data.count) return alert(preview.message)
+      if (!window.confirm(preview.message + '\n仅恢复笔记，不含附件及历史版本。确认导入？')) return
+      const result = await api.post(url, { backupData })
+      alert(result.message)
       window.location.reload()
-    } catch {
-      alert('恢复失败：文件格式错误')
+    } catch (error) {
+      alert(error instanceof SyntaxError ? '文件格式错误' : error.message)
     } finally {
       setRestoring(false)
       setMenuOpen(false)
