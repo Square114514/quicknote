@@ -1,3 +1,4 @@
+import Knowledge from '../ai/Knowledge'
 import Chat from '../ai/Chat'
 import Review from '../schedules/Review'
 import { useState, useRef, useEffect } from 'react'
@@ -195,6 +196,7 @@ export default function AI() {
                 {!canUse('ai') && <span>未获 AI 授权</span>}
             </div>
 
+            <Knowledge/>
             {/* 文件上传 + 文本输入 */}
             <div style={{
                 background: 'var(--bg-card)', borderRadius: 16, padding: 16, marginBottom: 16,

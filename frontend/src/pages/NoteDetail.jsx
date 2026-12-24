@@ -1,7 +1,7 @@
 import Chat from '../ai/Chat'
 import Review from '../schedules/Review'
 import { useState, useEffect, useCallback, useRef } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import api, { getToken, canUse } from "../api";
 import { useNoteAutosave } from "../notes/useNoteAutosave";
 import AttachmentManager from "../components/AttachmentManager";
@@ -76,6 +76,14 @@ function Editor({ id }) {
   const navigate = useNavigate();
   const { note, status: saveStatus, warning, message, edit, flush, resolve, current } = useNoteAutosave(id);
   const { title, content, summary, category, is_pinned: isPinned } = note || {};
+  const [params] = useSearchParams();
+  const loaded = !!note;
+  useEffect(() => {
+    if (!loaded || !params.has("start")) return;
+    const start = Number(params.get("start"));
+    editor.current.focus();
+    editor.current.setSelectionRange(start, start + Number(params.get("length")));
+  }, [params, loaded]);
   const [versions, setVersions] = useState([]);
   const [showVersions, setShowVersions] = useState(false);
   const [versionsLoading, setVersionsLoading] = useState(false);

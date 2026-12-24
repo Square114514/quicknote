@@ -147,6 +147,14 @@ function shouldAutoSnapshot(before, after, latestVersion) {
     return contentDelta > SNAPSHOT_CONTENT_THRESHOLD || metadataChanged;
 }
 
+router.post('/knowledge', (req,res) => {
+    const q = req.body?.q;
+    if (typeof q !== 'string' || !q.trim() || q.length > 100 || q.includes('\0'))
+        return res.status(400).json({ code:400, message:'请输入 1 至 100 字的关键词或问题' });
+    const sources = require('../services/knowledge').search(db,req.user.id,q);
+    res.json({code:200,data:{sources}});
+});
+
 router.get('/stats', (req,res) => {
     const data = db.prepare(`SELECT
         (SELECT count(*) FROM notes WHERE user_id=? AND deleted_at IS NULL) notes,

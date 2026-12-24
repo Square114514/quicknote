@@ -312,4 +312,5 @@ if (templateExists.c === 0) {
   }
 }
 
+require('./services/knowledge').initialize(db);
 module.exports = db;
