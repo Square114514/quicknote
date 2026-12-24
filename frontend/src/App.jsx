@@ -1,14 +1,14 @@
-import { useState } from 'react'
+import { lazy, Suspense, useSyncExternalStore } from 'react'
 import { HashRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom'
-import Login from './pages/Login'
-import Home from './pages/Home'
-import Notes from './pages/Notes'
-import NoteDetail from './pages/NoteDetail'
-import Schedule from './pages/Schedule'
-import Profile from './pages/Profile'
-import AI from './pages/AI'
-import Trash from './pages/Trash'
-import ShareView from './pages/ShareView'
+const Login = lazy(() => import('./pages/Login'))
+const Home = lazy(() => import('./pages/Home'))
+const Notes = lazy(() => import('./pages/Notes'))
+const NoteDetail = lazy(() => import('./pages/NoteDetail'))
+const Schedule = lazy(() => import('./pages/Schedule'))
+const Profile = lazy(() => import('./pages/Profile'))
+const AI = lazy(() => import('./pages/AI'))
+const Trash = lazy(() => import('./pages/Trash'))
+const ShareView = lazy(() => import('./pages/ShareView'))
 import BottomNav from './components/BottomNav'
 import { isLoggedIn } from './api'
 import './index.css'
@@ -18,13 +18,20 @@ function ProtectedRoute({ children }) {
   return children
 }
 
+const wide = window.matchMedia('(min-width: 1050px)')
+function subscribe(listener) {
+  wide.addEventListener('change', listener)
+  return () => wide.removeEventListener('change', listener)
+}
+
 function AppLayout() {
-  const [activeTab, setActiveTab] = useState('home')
+  const desktop = useSyncExternalStore(subscribe, () => wide.matches)
   const location = useLocation()
   // 笔记详情页隐藏底部导航
   const isNoteDetail = /^\/notes\/\d+/.test(location.pathname)
   return (
     <div className="app-container">
+      {desktop && isNoteDetail && <aside className="note-browser"><Notes /></aside>}
       <div className={`app-content ${isNoteDetail ? 'no-bottom-nav' : ''}`}>
         <Routes>
           <Route path="/" element={<Home />} />
@@ -36,7 +43,7 @@ function AppLayout() {
           <Route path="/profile" element={<Profile />} />
         </Routes>
       </div>
-      {!isNoteDetail && <BottomNav active={activeTab} onChange={setActiveTab} />}
+      {(desktop || !isNoteDetail) && <BottomNav />}
     </div>
   )
 }
@@ -44,6 +51,7 @@ function AppLayout() {
 export default function App() {
   return (
     <HashRouter>
+      <Suspense fallback={<div className="loading" role="status">正在加载…</div>}>
       <Routes>
         <Route path="/login" element={<Login />} />
         <Route path="/share" element={<ShareView />} />
@@ -54,6 +62,7 @@ export default function App() {
           </ProtectedRoute>
         } />
       </Routes>
+      </Suspense>
     </HashRouter>
   )
 }

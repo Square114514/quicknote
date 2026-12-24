@@ -34,6 +34,7 @@ export function useNoteAutosave(id) {
         const { title, content, category, summary, is_pinned, revision } = row
         const res = await api.put('/notes/' + id, { title, content, category, summary, is_pinned, revision, snapshot: true })
         if (res.code !== 200 || !Number.isInteger(res.data?.revision)) throw Error('保存失败')
+        window.dispatchEvent(new Event('notes-changed'))
         return res.data
       }
       const report = (status, note) => {

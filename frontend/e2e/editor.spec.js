@@ -15,6 +15,8 @@ test('登录、快速返回、断网恢复和冲突选择', async ({ page, reque
   await page.getByText('会议记录', { exact: true }).first().click()
   const editor = page.locator('textarea').first()
   await expect(editor).toHaveValue('初稿')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  await expect(page.locator('.note-browser')).toHaveCount(page.viewportSize().width > 1050 ? 1 : 0)
   await editor.fill('最后一句')
   await page.waitForTimeout(300)
   await page.locator('.back-btn').click()

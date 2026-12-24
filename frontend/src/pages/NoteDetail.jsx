@@ -309,7 +309,7 @@ function Editor({ id }) {
     <div className="note-detail">
       <div className="note-detail-header">
 
-        <button className="back-btn" onClick={() => navigate("/notes")}>
+        <button className="back-btn" aria-label="返回笔记列表" onClick={() => navigate("/notes")}>
           <svg
             viewBox="0 0 24 24"
             fill="none"
@@ -485,7 +485,8 @@ function Editor({ id }) {
         placeholder="写下你的想法..."
       />
 
-      {/* 六个 AI 功能 - 圆润卡片网格 */}
+      <details open className="assistant-panel">
+      <summary>AI 助手</summary>
       <div style={{ marginTop: 16, marginBottom: 12 }}>
         <div
           style={{
@@ -628,6 +629,7 @@ function Editor({ id }) {
         </div>
       )}
 
+      </details>
       {/* 摘要展示 */}
       {summary && (
         <div className="summary-box">

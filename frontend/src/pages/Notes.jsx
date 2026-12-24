@@ -190,6 +190,11 @@ export default function Notes() {
     const editableCategories = ['未分类', '工作', '学习', '生活', '灵感', '待办']
 
     const [revision, setRevision] = useState(0)
+    useEffect(() => {
+        const refresh = () => setRevision(n => n+1)
+        window.addEventListener('notes-changed', refresh)
+        return () => window.removeEventListener('notes-changed', refresh)
+    }, [])
     useEffect(() => { localStorage.setItem('notes_sort', sortBy) }, [sortBy])
     useEffect(() => {
         const controller = new AbortController()
@@ -311,6 +316,8 @@ export default function Notes() {
                 notes.map(note => (
                     <div
                         key={note.id}
+                        tabIndex={0}
+                        onKeyDown={e=>{if(e.key === 'Enter' && e.currentTarget === e.target) navigate('/notes/'+note.id)}}
                         className={`note-card ${note.is_pinned ? 'is-pinned' : ''}`}
                         style={{ position: 'relative' }}
                         onClick={() => navigate(`/notes/${note.id}`)}
