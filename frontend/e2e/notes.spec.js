@@ -1,0 +1,25 @@
+import { test, expect } from '@playwright/test'
+
+test('排序偏好保留，模板与空白笔记草稿互不影响', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('token', 'mock-session'))
+  const template = { id: 1, name: '会议模板', content: '参会人员', category: '工作' }
+  await page.route('**/api/**', route => route.fulfill({ json: { code: 200, data: [], hasMore: false } }))
+  await page.route('**/api/notes/templates/list', route => route.fulfill({ json: { code: 200, data: [template] } }))
+  await page.goto('/#/notes')
+  const sort = page.getByLabel('排序方式')
+  await sort.click()
+  await page.getByText('最早创建').click()
+  await expect(sort).toHaveText('最早创建')
+  await page.reload()
+  await expect(sort).toHaveText('最早创建')
+  const create = page.getByLabel('新建笔记')
+  await create.click()
+  await page.getByText(template.name).click()
+  await expect(page.getByPlaceholder('笔记标题')).toHaveValue(template.name)
+  await expect(page.locator('.modal-box textarea')).toHaveValue(template.content)
+  await page.locator('.modal-close').click()
+  await create.click()
+  await page.getByText('空白笔记', { exact: true }).click()
+  await expect(page.getByPlaceholder('笔记标题')).toHaveValue('')
+  await expect(page.locator('.modal-box textarea')).toHaveValue('')
+})
