@@ -1,14 +1,13 @@
-import MindMapView from '../ai/MindMapView'
-import { parseTree } from '../ai/visuals'
-import Chat from '../ai/Chat'
-import Review from '../schedules/Review'
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
-import api, { getToken, canUse } from "../api";
+import api from "../api";
+import NoteAssistant from "../notes/NoteAssistant";
+import NoteExportMenu from "../notes/NoteExportMenu";
+import VersionHistory from "../notes/VersionHistory";
+import DeleteNoteDialog from "../notes/DeleteNoteDialog";
 import { useNoteAutosave } from "../notes/useNoteAutosave";
 import AttachmentManager from "../components/AttachmentManager";
 import ShareModal from "../components/ShareModal";
-
 
 export default function NoteDetail() {
   const { id } = useParams();
@@ -28,21 +27,12 @@ function Editor({ id }) {
     editor.current.focus();
     editor.current.setSelectionRange(start, start + Number(params.get("length")));
   }, [params, loaded]);
-  const [versions, setVersions] = useState([]);
   const [showVersions, setShowVersions] = useState(false);
-  const [versionsLoading, setVersionsLoading] = useState(false);
   const [snapshotSaving, setSnapshotSaving] = useState(false);
-  const [aiLoading, setAiLoading] = useState("");
-  const [showExportMenu, setShowExportMenu] = useState(false);
   const [showShare, setShowShare] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [toast, setToast] = useState("");
-  const [exporting, setExporting] = useState("");
-
-  // 扩展 AI 结果
-  const [aiResult, setAiResult] = useState("");
-  const [mindmapData, setMindmapData] = useState(null);
 
   // Toast 自动消失
   useEffect(() => {
@@ -51,18 +41,6 @@ function Editor({ id }) {
       return () => clearTimeout(timer);
     }
   }, [toast]);
-
-  const loadVersions = useCallback(async () => {
-    setVersionsLoading(true);
-    try {
-      const res = await api.get(`/notes/${id}/versions`);
-      if (res.code === 200) setVersions(res.data || []);
-    } catch {
-      setToast("❌ 历史版本加载失败");
-    } finally {
-      setVersionsLoading(false);
-    }
-  }, [id]);
 
   async function saveCurrentVersion() {
     setSnapshotSaving(true);
@@ -81,29 +59,18 @@ function Editor({ id }) {
     }
   }
 
-  async function openVersions() {
-    setShowVersions(true);
-    await loadVersions();
-  }
-
-  function formatVersionTime(value) {
-    if (!value) return "";
-    return new Date(value).toLocaleString("zh-CN", {
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
+  async function restoreVersion(version) {
+    const before = current();
+    if (!window.confirm("保存当前快照并恢复这个版本？") || !await saveCurrentVersion()) return;
+    if (current().content !== before.content || current().title !== before.title) return setToast("原文已变化");
+    const { title, content, summary, category, is_pinned } = version;
+    edit({ title, content, summary, category, is_pinned });
+    if (await flush()) setShowVersions(false);
   }
 
   function togglePin() {
     edit({ is_pinned: Number(!isPinned) });
     flush();
-  }
-
-  async function deleteNote() {
-    // 打开自定义确认弹窗（不用 confirm，避免 Capacitor/部分浏览器阻止）
-    setShowDeleteConfirm(true);
   }
 
   async function confirmDelete() {
@@ -127,120 +94,6 @@ function Editor({ id }) {
     }
   }
 
-  async function exportNote(format, imageFormat = "png") {
-    setShowExportMenu(false);
-    setExporting(format === "image" ? `image-${imageFormat}` : format);
-    try {
-      const token = getToken();
-      const res = await fetch(
-        `${api.defaults.baseURL}/notes/${id}/export?format=${format}${format === "image" ? `&imageFormat=${imageFormat}` : ""}`,
-        {
-          method: "GET",
-          headers: {
-            Authorization: token ? `Bearer ${token}` : "",
-          },
-        },
-      );
-      if (!res.ok) throw new Error("导出失败");
-
-      const blob = await res.blob();
-      const contentDisposition = res.headers.get("content-disposition") || "";
-      const fallbackExt =
-        format === "word"
-          ? "docx"
-          : format === "excel"
-            ? "xlsx"
-            : format === "image"
-              ? imageFormat
-              : "pdf";
-      const filename = decodeURIComponent(
-        contentDisposition.match(/filename="(.+)"/)?.[1] ||
-          `${title || "note"}.${fallbackExt}`,
-      );
-
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(url);
-
-      const isNative = window?.Capacitor?.isNativePlatform?.();
-      alert(
-        isNative
-          ? "导出成功，已保存到设备下载/文件目录。"
-          : "导出成功，文件已开始下载。",
-      );
-    } catch {
-      alert("导出失败，请稍后重试。");
-    }
-    setExporting("");
-  }
-
-  // 通用 AI 功能处理
-  async function handleAI(action) {
-    setAiLoading(action);
-    setAiResult("");
-    setMindmapData(null);
-
-    try {
-      let res;
-      if (action === "summarize") {
-        res = await api.post("/ai/summarize", { content });
-        if (res.code === 200) {
-          if (current()?.content !== content) throw Error("原文已变化，请重新生成");
-          setAiResult(res.data.summary);
-          if (window.confirm("将以下内容保存为摘要？\n" + res.data.summary)) edit({ summary: res.data.summary });
-        } else {
-          setAiResult("❌ " + (res.message || "操作失败"));
-        }
-      } else if (action === "classify") {
-        res = await api.post("/ai/classify", { content });
-        if (res.code === 200) {
-          if (current()?.content !== content) throw Error("原文已变化，请重新生成");
-          edit({ category: res.data.category });
-          setAiResult(`分类建议：${res.data.category}`);
-        } else {
-          setAiResult("❌ " + (res.message || "操作失败"));
-        }
-      } else if (action === "todos") {
-        res = await api.post("/ai/extract-todos", { content });
-        if (res.code === 200 && res.data.todos.length > 0) {
-          setAiResult(`✅ 已提取 ${res.data.todos.length} 个待办（尚未写入）\n${res.data.todos.map(t => t.title + " " + (t.start_time || "")).join("\n")}`);
-        } else {
-          setAiResult(res.message || "未找到待办事项");
-        }
-      } else if (action === "plan") {
-        res = await api.post("/ai/plan-schedule", { content });
-        if (res.code === 200 && res.data.plans?.length > 0) {
-          setAiResult(
-            `📅 已规划 ${res.data.plans.length} 项日程（尚未写入）\n\n${res.data.plans
-              .map(
-                (p) =>
-                  `${p.priority === "高" ? "🔴" : p.priority === "中" ? "🟡" : "🟢"} ${p.title} · ${p.duration || ""}`,
-              )
-              .join("\n")}`,
-          );
-        } else {
-          setAiResult(res.data?.raw || res.message || "未能生成日程规划");
-        }
-      } else if (action === "mindmap") {
-        res = await api.post("/ai/mindmap", { content });
-        if (res.code === 200 && res.data.mindmap) {
-          setMindmapData(parseTree(res.data.mindmap));
-          setAiResult("✅ 思维导图已生成");
-        } else {
-          setAiResult(res.data?.raw || res.message || "❌ 生成失败");
-        }
-      }
-    } catch (error) {
-      setAiResult("❌ " + error.message);
-    }
-    setAiLoading("");
-  }
-
   if (saveStatus === "failed") return <div role="alert">{message}<button onClick={() => location.reload()}>重试</button><button onClick={() => navigate("/notes")}>返回</button></div>;
   if (!note)
     return (
@@ -248,14 +101,6 @@ function Editor({ id }) {
         <div className="spinner" />
       </div>
     );
-
-  const aiActions = [
-    { key: "summarize", icon: "✨", label: "智能摘要", color: "#6C63FF" },
-    { key: "classify", icon: "🏷️", label: "智能分类", color: "#10b981" },
-    { key: "todos", icon: "📋", label: "提取待办", color: "#f59e0b" },
-    { key: "plan", icon: "📅", label: "日程规划", color: "#8b5cf6" },
-    { key: "mindmap", icon: "🧠", label: "思维导图", color: "#ec4899" },
-  ];
 
   return (
     <div className="note-detail">
@@ -273,76 +118,14 @@ function Editor({ id }) {
           </svg>
         </button>
         <span></span>
-        <span>
-           <div style={{ position: "relative", marginRight: "auto" }}>
-
+        <span style={{ position: "relative" }}>
           <button
             className="btn btn-sm btn-outline"
             onClick={() => setShowShare(true)}
           >
             🔗 分享
           </button>
-          <button
-            className="btn btn-sm btn-outline"
-            onClick={() => setShowExportMenu((v) => !v)}
-            disabled={!!exporting}
-          >
-            {exporting ? "导出中..." : "⬇️ 导出"}
-          </button>
-
-          {showExportMenu && (
-            <div
-              style={{
-                position: "absolute",
-                right: 0,
-                top: 38,
-                background: "var(--bg-card)",
-                border: "1px solid var(--border-color)",
-                borderRadius: 12,
-                boxShadow: "0 8px 24px rgba(0, 0, 0, 0.12)",
-                minWidth: 180,
-                zIndex: 30,
-                padding: 6,
-              }}
-            >
-              <button
-                className="btn btn-sm btn-outline"
-                style={{ width: "100%", marginBottom: 6 }}
-                onClick={() => exportNote("pdf")}
-              >
-                导出成 PDF
-              </button>
-              <button
-                className="btn btn-sm btn-outline"
-                style={{ width: "100%", marginBottom: 6 }}
-                onClick={() => exportNote("word")}
-              >
-                导出成 Word
-              </button>
-              <button
-                className="btn btn-sm btn-outline"
-                style={{ width: "100%", marginBottom: 6 }}
-                onClick={() => exportNote("excel")}
-              >
-                导出成 Excel
-              </button>
-              <button
-                className="btn btn-sm btn-outline"
-                style={{ width: "100%", marginBottom: 6 }}
-                onClick={() => exportNote("image", "png")}
-              >
-                导出成 图片 PNG
-              </button>
-              <button
-                className="btn btn-sm btn-outline"
-                style={{ width: "100%" }}
-                onClick={() => exportNote("image", "jpg")}
-              >
-                导出成 图片 JPG
-              </button>
-            </div>
-          )}
-        </div>
+          <NoteExportMenu id={id} title={title} />
         </span>
         <button
           className="btn btn-sm btn-outline"
@@ -353,7 +136,7 @@ function Editor({ id }) {
         </button>
         <button
           className="btn btn-sm btn-outline note-history-btn"
-          onClick={openVersions}
+          onClick={() => setShowVersions(true)}
         >
           历史版本
         </button>
@@ -374,12 +157,11 @@ function Editor({ id }) {
             border: "none",
             padding: "8px 10px",
           }}
-          onClick={deleteNote}
+          aria-label="删除笔记"
+          onClick={() => setShowDeleteConfirm(true)}
         >
           🗑️
         </button>
-
-
       </div>
 
       <input
@@ -438,152 +220,8 @@ function Editor({ id }) {
         placeholder="写下你的想法..."
       />
 
-      <details open className="assistant-panel">
-      <summary>AI 助手</summary>
-      <div style={{ marginTop: 16, marginBottom: 12 }}>
-        <div
-          style={{
-            fontSize: 13,
-            fontWeight: 600,
-            color: "var(--text-secondary)",
-            marginBottom: 10,
-            display: "flex",
-            alignItems: "center",
-            gap: 6,
-          }}
-        >
-          <span style={{ fontSize: 16 }}>🤖</span> AI 智能功能 {!canUse('ai') && '（未授权）'}
-        </div>
-        <Chat content={content} selection={editor} edit={edit}/>
-        <Review content={content} note={note} flush={flush}/>
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "1fr 1fr 1fr",
-            gap: 8,
-          }}
-        >
-          {aiActions.map((a) => (
-            <button
-              key={a.key}
-              onClick={() => !aiLoading && handleAI(a.key)}
-              disabled={!!aiLoading || !canUse('ai')}
-              style={{
-                background:
-                  aiLoading === a.key
-                    ? `linear-gradient(135deg, ${a.color}15, ${a.color}08)`
-                    : "var(--bg-card)",
-                border: `1.5px solid ${aiLoading === a.key ? a.color : "var(--border-color)"}`,
-                borderRadius: 14,
-                padding: "10px 6px",
-                cursor: aiLoading ? "wait" : "pointer",
-                textAlign: "center",
-                transition: "all 0.25s ease",
-                fontFamily: "inherit",
-                opacity: aiLoading && aiLoading !== a.key ? 0.45 : 1,
-                boxShadow:
-                  aiLoading === a.key
-                    ? `0 3px 12px ${a.color}20`
-                    : "0 1px 4px rgba(0,0,0,0.04)",
-                transform: aiLoading === a.key ? "scale(0.97)" : "scale(1)",
-              }}
-            >
-              <div style={{ fontSize: 20, marginBottom: 3 }}>
-                {aiLoading === a.key ? "⏳" : a.icon}
-              </div>
-              <div
-                style={{
-                  fontSize: 11,
-                  fontWeight: 600,
-                  color: "var(--text-primary)",
-                }}
-              >
-                {a.label}
-              </div>
-            </button>
-          ))}
-        </div>
-      </div>
+      <NoteAssistant note={note} editor={editor} current={current} edit={edit} flush={flush} />
 
-      {/* AI 处理中动画 */}
-      {aiLoading && (
-        <div
-          style={{
-            textAlign: "center",
-            padding: 18,
-            background: "var(--summary-gradient)",
-            borderRadius: 14,
-            border: "1px solid var(--summary-border-color)",
-            marginBottom: 12,
-          }}
-        >
-          <div
-            className="spinner"
-            style={{ margin: "0 auto 10px", width: 22, height: 22 }}
-          />
-          <div
-            style={{ color: "var(--primary)", fontSize: 13, fontWeight: 500 }}
-          >
-            AI 分析中...
-          </div>
-        </div>
-      )}
-
-      {/* 思维导图结果 */}
-      {mindmapData && !aiLoading && (
-        <div
-          style={{
-            background: "var(--bg-card)",
-            borderRadius: 16,
-            padding: 16,
-            border: "1px solid var(--border-color)",
-            marginBottom: 12,
-            textAlign: "left",
-            boxShadow: "0 2px 8px rgba(108,99,255,0.08)",
-          }}
-        >
-          <div
-            style={{
-              fontSize: 14,
-              fontWeight: 600,
-              color: "var(--text-primary)",
-              marginBottom: 10,
-              display: "flex",
-              alignItems: "center",
-              gap: 6,
-            }}
-          >
-            🧠 思维导图
-          </div>
-          <MindMapView data={mindmapData} />
-        </div>
-      )}
-
-      {/* AI 文字结果 */}
-      {aiResult && !aiLoading && !mindmapData && (
-        <div
-          style={{
-            background: aiResult.startsWith("❌")
-              ? "var(--msg-error-bg)"
-              : "var(--stat-schedule-bg)",
-            borderRadius: 14,
-            padding: 14,
-            border: `1px solid ${aiResult.startsWith("❌") ? "rgba(248,113,113,0.45)" : "var(--auto-schedule-border)"}`,
-            marginBottom: 12,
-            fontSize: 13,
-            lineHeight: 1.6,
-            color: aiResult.startsWith("❌")
-              ? "var(--danger)"
-              : "var(--success)",
-            whiteSpace: "pre-wrap",
-          }}
-        >
-          {aiResult}
-          {aiResult.includes("尚未写入") && <button className="btn btn-outline" onClick={() => navigate("/schedule")}>手动管理日程</button>}
-        </div>
-      )}
-
-      </details>
       {/* 摘要展示 */}
       {summary && (
         <div className="summary-box">
@@ -592,190 +230,24 @@ function Editor({ id }) {
         </div>
       )}
 
-      {/* 附件管理 - 文件/图片插入功能 */}
-      <AttachmentManager
-        noteId={id}
-        onAttachmentsChange={(attachments) => {
-          // 可选：附件变化时的回调处理
-          console.log("附件更新:", attachments.length);
-        }}
-      />
-
-
+      <AttachmentManager noteId={id} />
 
       {showVersions && (
-        <div
-          className="note-history-overlay"
-          onClick={() => setShowVersions(false)}
-        >
-          <div
-            className="note-history-panel"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="note-history-header">
-              <div>
-                <div className="note-history-title">历史版本</div>
-                <div className="note-history-subtitle">
-                  {versions.length ? `${versions.length} 个快照` : "暂无快照"}
-                </div>
-              </div>
-              <button
-                className="note-history-close"
-                onClick={() => setShowVersions(false)}
-                aria-label="关闭历史版本"
-              >
-                ×
-              </button>
-            </div>
-
-            {versionsLoading ? (
-              <div className="note-history-empty">加载中...</div>
-            ) : versions.length === 0 ? (
-              <div className="note-history-empty">
-                编辑内容超过阈值、修改标题/分类/标签、离开页面或手动保存后会生成快照。
-              </div>
-            ) : (
-              <div className="note-history-list">
-                {versions.map((version) => (
-                  <div key={version.id} className="note-history-item">
-                    <div className="note-history-item-main">
-                      <span className="note-history-version">
-                        V{version.version_number}
-                      </span>
-                      <span className="note-history-time">
-                        {formatVersionTime(version.created_at)}
-                      </span>
-                    </div>
-                    <div className="note-history-meta">
-                      {version.trigger_type === "manual"
-                        ? "手动保存"
-                        : version.trigger_type === "before_delete"
-                          ? "删除前快照"
-                          : "自动快照"}
-                    </div>
-                    <div className="note-history-preview">
-                      {version.title || "无标题"}
-                      <details>
-                        <summary>预览与对比</summary>
-                        <strong>历史正文</strong><pre style={{whiteSpace:"pre-wrap"}}>{version.content}</pre>
-                        <strong>当前正文</strong><pre style={{whiteSpace:"pre-wrap"}}>{content}</pre>
-                        <button disabled={snapshotSaving} onClick={async () => {
-                          const before = current();
-                          if (!window.confirm("保存当前快照并恢复这个版本？") || !await saveCurrentVersion()) return;
-                          if (current().content !== before.content || current().title !== before.title) return setToast("原文已变化");
-                          const { title, content, summary, category, is_pinned } = version;
-                          edit({ title, content, summary, category, is_pinned });
-                          if (await flush()) setShowVersions(false);
-                        }}>恢复此版本</button>
-                      </details>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
+        <VersionHistory
+          id={id}
+          content={content}
+          snapshotSaving={snapshotSaving}
+          onRestore={restoreVersion}
+          onClose={() => setShowVersions(false)}
+          setToast={setToast}
+        />
       )}
-
-      {/* 删除确认弹窗 */}
       {showDeleteConfirm && (
-        <div
-          onClick={() => !deleting && setShowDeleteConfirm(false)}
-          style={{
-            position: "fixed",
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            background: "rgba(0,0,0,0.5)",
-            backdropFilter: "blur(4px)",
-            WebkitBackdropFilter: "blur(4px)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            zIndex: 10001,
-            padding: 20,
-          }}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              background: "var(--bg-card)",
-              borderRadius: 16,
-              padding: 24,
-              maxWidth: 320,
-              width: "100%",
-              boxShadow: "0 20px 60px rgba(0,0,0,0.2)",
-            }}
-          >
-            <div
-              style={{ fontSize: 36, textAlign: "center", marginBottom: 12 }}
-            >
-              🗑️
-            </div>
-            <div
-              style={{
-                fontSize: 16,
-                fontWeight: 600,
-                color: "var(--text-primary)",
-                textAlign: "center",
-                marginBottom: 8,
-              }}
-            >
-              确定删除这条笔记？
-            </div>
-            <div
-              style={{
-                fontSize: 12,
-                color: "var(--text-muted)",
-                textAlign: "center",
-                marginBottom: 20,
-                lineHeight: 1.5,
-              }}
-            >
-              将移至回收站，30 天内可在「我的 → 回收站」恢复
-            </div>
-            <div style={{ display: "flex", gap: 10 }}>
-              <button
-                disabled={deleting}
-                onClick={() => setShowDeleteConfirm(false)}
-                style={{
-                  flex: 1,
-                  padding: "11px 0",
-                  borderRadius: 10,
-                  border: "1px solid var(--border-color)",
-                  background: "var(--bg-secondary)",
-                  color: "var(--text-secondary)",
-                  cursor: deleting ? "not-allowed" : "pointer",
-                  fontFamily: "inherit",
-                  fontSize: 14,
-                  opacity: deleting ? 0.5 : 1,
-                }}
-              >
-                取消
-              </button>
-              <button
-                disabled={deleting}
-                onClick={confirmDelete}
-                style={{
-                  flex: 1,
-                  padding: "11px 0",
-                  borderRadius: 10,
-                  border: "none",
-                  background: "var(--danger)",
-                  color: "#fff",
-                  cursor: deleting ? "wait" : "pointer",
-                  fontFamily: "inherit",
-                  fontSize: 14,
-                  fontWeight: 600,
-                  opacity: deleting ? 0.7 : 1,
-                }}
-              >
-                {deleting ? "删除中..." : "确认删除"}
-              </button>
-            </div>
-          </div>
-        </div>
+        <DeleteNoteDialog
+          deleting={deleting}
+          onCancel={() => setShowDeleteConfirm(false)}
+          onConfirm={confirmDelete}
+        />
       )}
       {showShare && (
         <ShareModal
